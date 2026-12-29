@@ -31,6 +31,9 @@ try {
        foreach($file in @('Cargo.lock','Cargo.toml','LICENSE','README.md','rust-toolchain.toml','rustfmt.toml','.larp-root','.cargo/config.toml','scripts/fetch-ffx.ps1','scripts/get-runtimes.ps1','launcher/src/theme.css','launcher/src/vram-model.json','launcher/src-tauri/icons/icon.ico','launcher/src/fonts/OFL.txt','launcher/src/fonts/outfit.ttf')){
          Add-MadgeEntry $archive "Madge/$file" "Madge/$file"
        }
+       foreach($file in @('native/bridge.rs','scripts/evidence/proof.py','scripts/evidence/telemetry.py','scripts/evidence/v1.schema.json')){
+         Add-MadgeEntry $archive "Madge/$file" "Madge/$file"
+       }
        foreach($folder in @('apps','crates','shaders','patches','third-party')){
          foreach($file in Get-ChildItem -LiteralPath "Madge\$folder" -File -Recurse -Force){
            if($file.Extension -in '.exe','.zip','.dll','.pdb','.log','.ini','.sav'){throw "Unexpected file $file"}

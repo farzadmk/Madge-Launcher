@@ -267,7 +267,7 @@ fn capped_budget(system: u64, asked: u64) -> u64 {
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
+    crate::host::host().and_then(|h| h.local_video_memory()).map(|[system, used, ..]| Figures {
         budget: effective_budget(system),
         system,
         used,

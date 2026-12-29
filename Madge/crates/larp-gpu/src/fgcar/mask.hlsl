@@ -315,28 +315,45 @@ void main(uint3 group : SV_GroupID, uint t : SV_GroupIndex)
 
 #elif PASS == 4
 
+// Each 8x8 group shares a 2-pixel halo. Pack the two binary marks so
+// dilation only needs one OR per neighbour. Keep the two masks independent
+// even when the previous car lies outside the current bounding box.
+static const uint FieldTile = 8 + 2 * Dilate;
+groupshared uint FieldMarks[FieldTile * FieldTile];
+
 [numthreads(8, 8, 1)]
-void main(uint2 p : SV_DispatchThreadID)
+void main(uint2 p : SV_DispatchThreadID, uint3 group : SV_GroupID, uint t : SV_GroupIndex)
 {
     // The next frame's NEAREST starts from none.
     if (all(p == 0))
         Nearest[uint2(0, 0)] = 0;
+    const int2 last = int2(RenderSize) - 1;
+    const int2 origin = int2(group.xy * 8) - Dilate;
+    for (uint i = t; i < FieldTile * FieldTile; i += 64)
+    {
+        const int2 q = clamp(origin + int2(i % FieldTile, i / FieldTile), int2(0, 0), last);
+        uint flags = Mark[q] != 0 ? 1u : 0u;
+        if (BeforeValid != 0)
+            flags |= MarkBefore.Load(int3(q, 0)) != 0 ? 2u : 0u;
+        FieldMarks[i] = flags;
+    }
+    // Out-of-bounds lanes still populate the halo on partial groups.
+    GroupMemoryBarrierWithGroupSync();
     if (any(p >= RenderSize))
         return;
-    bool now = false;
-    bool before = false;
+    const uint first = (t / 8) * FieldTile + t % 8;
+    uint mask = 0;
+    [unroll]
+    for (uint y = 0; y <= uint(2 * Dilate); ++y)
+    {
+        [unroll]
+        for (uint x = 0; x <= uint(2 * Dilate); ++x)
+            mask |= FieldMarks[first + y * FieldTile + x];
+    }
+    bool now = (mask & 1u) != 0;
+    bool before = (mask & 2u) != 0;
     const uint4 box = LoadBox();
     const int middle = int(box.y + box.w) / 2;
-    const int2 last = int2(RenderSize) - 1;
-    for (int y = -Dilate; y <= Dilate; ++y)
-    {
-        for (int x = -Dilate; x <= Dilate; ++x)
-        {
-            const int2 q = clamp(int2(p) + int2(x, y), int2(0, 0), last);
-            now = now || Mark[q] != 0;
-            before = before || (BeforeValid != 0 && MarkBefore.Load(int3(q, 0)) != 0);
-        }
-    }
     const int below = BelowPx(box);
     const int side = clamp(int(SideShare * float(below)), SideLeastPx, SideMostPx);
     const bool body = now;

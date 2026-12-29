@@ -71,7 +71,11 @@ impl Window {
     };
 
     pub(super) fn sample(&mut self, f: Figures, level: u32) {
-        if f.used >> 20 < 3500 || f.system == 0 || f.budget == 0 {
+        // A fixed 3500 MiB loading-screen filter can exceed a smaller
+        // adapter's entire allowance. Scale it using the uncapped DXGI
+        // budget so a manual launch cap cannot turn menus into samples.
+        let floor = ((f.system >> 20) * 3 / 4).clamp(1536, 3500);
+        if f.used >> 20 < floor || f.system >> 20 < 512 || f.budget == 0 {
             return;
         }
         self.samples += 1;
@@ -223,6 +227,21 @@ mod tests {
                 .unwrap();
             let report = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success() && report.contains("1 passed"), "{report}");
+        }
+    }
+
+    #[test]
+    fn low_budget_windows_record_pressure_before_exhaustion() {
+        for (budget, floor) in [(1800, 1536), (3072, 2304), (4096, 3072), (6144, 3500), (24576, 3500)] {
+            let mut w = Window::EMPTY;
+            let f = Figures { system: budget << 20, budget: budget << 20, used: floor << 20 };
+            w.sample(Figures { used: f.used - 1, ..f }, 0);
+            w.sample(Figures { budget: 0, ..f }, 0);
+            w.sample(Figures { system: 0, ..f }, 0);
+            assert_eq!(w, Window::EMPTY);
+            w.sample(f, 0);
+            w.sample(Figures { used: f.budget + (1 << 20), ..f }, 2);
+            assert_eq!((w.samples, w.peak, w.pressure), (2, budget as u32 + 1, 2));
         }
     }
 

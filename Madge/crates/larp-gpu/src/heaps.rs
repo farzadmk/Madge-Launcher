@@ -970,8 +970,12 @@ fn release(kind: Kind, released: Option<Heap>) {
 fn card_spare_idle_ms(f: crate::cardmem::Figures, tight: bool) -> Option<u64> {
     if f.over_budget() {
         Some(OVER_BUDGET_IDLE_MS)
-    } else if tight && f.budget != 0 && f.used >= f.target() {
+    } else if f.budget != 0 && (tight || f.budget < crate::cardmem::SHARE_UNDER) && f.used >= f.target() {
         Some(SPARE_IDLE_MS)
+    } else if f.budget != 0 && f.used >= f.base_target() {
+        // A larger card can still run out of room. Preserve its warm spare
+        // through short bursts and disregard speculative FG headroom here.
+        Some(SPARE_IDLE_MS * 2)
     } else {
         None
     }
@@ -994,7 +998,9 @@ pub(crate) fn trim_idle_card_spare() {
     // happens under it, so a refused spare never disappears from the pool.
     let Some(queue) = crate::host::release_queue() else { return };
     for kind in CARD_KINDS {
-        let mut pool = pool(kind);
+        // Retry busy pools on the next sweep instead of stalling behind
+        // an allocation. Only fully empty heaps can be offered.
+        let Ok(mut pool) = POOLS[kind as usize].try_lock() else { continue };
         let growth = pool.growth;
         offer_idle_spare(&mut pool.heaps, growth, now, idle_ms, |heap| {
             let bytes = heap.size;
@@ -1271,11 +1277,13 @@ mod tests {
     #[test]
     fn only_over_budget_cards_use_the_short_spare_timeout() {
         use crate::cardmem::Figures;
-        for (budget, tight) in [(7_u64 << 30, true), (16 << 30, false)] {
+        for (budget, tight) in [(4_u64 << 30, true), (7 << 30, true), (8 << 30, false), (16 << 30, false), (24 << 30, false)] {
             let f = Figures { budget, system: budget, used: 0 };
-            let normal = tight.then_some(SPARE_IDLE_MS);
+            let small = tight || budget < crate::cardmem::SHARE_UNDER;
+            let normal = Some(if small { SPARE_IDLE_MS } else { SPARE_IDLE_MS * 2 });
             assert_eq!(card_spare_idle_ms(Figures { used: f.target() - 1, ..f }, tight), None);
-            assert_eq!(card_spare_idle_ms(Figures { used: f.target(), ..f }, tight), normal);
+            let start = if small { f.target() } else { f.base_target() };
+            assert_eq!(card_spare_idle_ms(Figures { used: start, ..f }, tight), normal);
             assert_eq!(card_spare_idle_ms(Figures { used: budget, ..f }, tight), normal);
             assert_eq!(card_spare_idle_ms(Figures { used: budget + 1, ..f }, tight), Some(OVER_BUDGET_IDLE_MS));
         }

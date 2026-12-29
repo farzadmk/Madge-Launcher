@@ -17,7 +17,7 @@ partial class Launcher {
         public bool? modsEnabled;
         public bool Valid(){
             if(schema!=1 || windows<3 || totalSamples<windows || overTargetSamples<0 || overTargetSamples>totalSamples ||
-               medianUsedMb<3500 || peakUsedMb<medianUsedMb || peakUsedMb>1048576 ||
+               medianUsedMb<1536 || peakUsedMb<medianUsedMb || peakUsedMb>1048576 ||
                medianBudgetMb<512 || medianBudgetMb>1048576 || maxPressureLevel<0 ||
                String.IsNullOrWhiteSpace(gpu) || String.IsNullOrWhiteSpace(driverVersion))return false;
             return !String.IsNullOrEmpty(console) && !String.IsNullOrEmpty(resolution) &&

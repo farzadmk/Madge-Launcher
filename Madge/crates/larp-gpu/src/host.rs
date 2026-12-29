@@ -3444,13 +3444,12 @@ pub(crate) fn private_resident() -> u64 {
     c.pagefile as u64
 }
 
-/// What [`Host::video_memory`] last had: the budget and the use of the card's
-/// own memory, and the use of the PC's shared with it (0: not looked yet).
-static CARD_MEMORY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// Last local budget and use, also refreshed by local-only pressure checks.
+static CARD_MEMORY: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The first two of [`CARD_MEMORY`], with nothing asked of the driver.
 pub(crate) fn card_memory_seen() -> Option<[u64; 2]> {
-    let [budget, used, _] = CARD_MEMORY.each_ref().map(|v| v.load(Ordering::Relaxed));
+    let [budget, used] = CARD_MEMORY.each_ref().map(|v| v.load(Ordering::Relaxed));
     (budget != 0).then_some([budget, used])
 }
 
@@ -24563,21 +24562,16 @@ pub(crate) fn legal_for(flags: u32, state: u32) -> u32 {
 }
 
 impl Host {
-    /// The card's memory as the system accounts it to this process, in
-    /// bytes: the budget and the use of the card's own memory, then of the
-    /// PC's memory shared with the card (where the system moves what does
-    /// not fit on the card).
-    pub(crate) fn video_memory(&self) -> Option<[u64; 4]> {
+    /// The pressure and placement paths need only LOCAL. Avoid a second
+    /// driver call per sample and keep a valid local reading on UMA devices
+    /// even if the driver cannot answer a NON_LOCAL query.
+    pub(crate) fn local_video_memory(&self) -> Option<[u64; 4]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-        let mut shared = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-        // SAFETY: plain queries that fill our structures.
+        // SAFETY: a live adapter fills a caller-owned structure.
         unsafe {
             adapter
                 .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own)
-                .ok()?;
-            adapter
-                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
                 .ok()?;
         }
         // The card's budget moved by 256 MB or more since the last look:
@@ -24586,21 +24580,33 @@ impl Host {
         // the first world frame in seven runs, and the memory line,
         // seconds later, was the first to show it. We reserve nothing
         // and make the swap chain once, at the start.)
-        let now = [own.Budget, own.CurrentUsage, shared.CurrentUsage];
-        let last = [0, 1, 2].map(|i| CARD_MEMORY[i].swap(now[i], Ordering::Relaxed));
+        let now = [own.Budget, own.CurrentUsage];
+        let last = [0, 1].map(|i| CARD_MEMORY[i].swap(now[i], Ordering::Relaxed));
         if last[0] != 0 && last[0].abs_diff(own.Budget) >= (256u64 << 20) {
             tracing::debug!(
                 "card memory: the system changed its budget from {} MB to {} MB (frame {}); at the last look {} MB of \
-                 the card's and {} MB of the PC's shared memory were in use",
+                 the card's memory were in use",
                 last[0] >> 20,
                 own.Budget >> 20,
                 crate::frame::current(),
-                last[1] >> 20,
-                last[2] >> 20
+                last[1] >> 20
             );
             self.log_video_memory("right after that change");
         }
-        Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
+        Some([own.Budget, own.CurrentUsage, own.AvailableForReservation, own.CurrentReservation])
+    }
+
+    /// Local and shared budgets and usage for callers that require both.
+    pub(crate) fn video_memory(&self) -> Option<[u64; 4]> {
+        let [budget, used, ..] = self.local_video_memory()?;
+        let mut shared = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        // SAFETY: a live adapter fills a caller-owned structure.
+        unsafe {
+            self.adapter.as_ref()?
+                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
+                .ok()?;
+        }
+        Some([budget, used, shared.Budget, shared.CurrentUsage])
     }
 
     /// The host adapter's dedicated video memory in bytes (its physical

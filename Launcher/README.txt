@@ -1,4 +1,4 @@
-MADGE LAUNCHER 1.6   /   Windows x64
+MADGE LAUNCHER 1.6.2   /   Windows x64
 
 Extract the ZIP to a writable folder and open Madge Launcher.exe. Use a PC with .NET Framework 4.8, WPF and an x86-64-v3 compatible processor. Madge unpacks its built-in runtime, shaders and graphics libraries into Runtime\1.4 on first launch. Allow about 350 MiB of free space for this step, plus space for the game cache. No separate runtime selection, admin access or download is required. Madge verifies these files on startup and restores missing or damaged components.
 
@@ -29,7 +29,7 @@ With the updated Madge runtime, play in the world with each preset and return to
 
 The runtime writes vram-observed.json in the title data folder. The launcher keeps up to 48 configurations locally in madge-vram-history.json beside it. Both files stay on your machine.
 
-Live usage shows dedicated GPU memory in use across all applications. It refreshes every five seconds while the launcher is open and visible on NVIDIA systems with nvidia-smi. Without that utility, Madge still estimates game memory and tries to read card capacity from Windows.
+Live usage shows dedicated GPU memory across applications on the selected Windows adapter. Madge checks Windows GPU counters every five seconds while visible. NVIDIA systems can also use nvidia-smi as a fallback. If counters are unavailable, the launcher keeps the estimate and shows live usage as unavailable. Shared system memory is excluded.
 
 Meditation
 The updated Madge runtime with TrueKeys supports WASD for the left circle and U held with mouse movement for the right. Release U to recenter. Remove any previous U-to-WASD right-stick layer from your own TrueKeys configuration and use host_pad = keep.

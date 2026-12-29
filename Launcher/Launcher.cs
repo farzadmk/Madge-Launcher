@@ -16,7 +16,7 @@ using System.Collections.Generic;
 
 [assembly: AssemblyTitle("Madge Launcher")]
 [assembly: AssemblyProduct("Madge")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.2.0")]
 
 partial class Launcher {
     const string Title="Madge Launcher";
@@ -294,6 +294,17 @@ partial class Launcher {
         if(!w.IsLoaded || Get<Button>("Play").ActualWidth<170)return 21;
         if(Fields.Length!=3 || !File.Exists(BuiltIn) || w.FindName("RuntimePath")!=null || w.FindName("PickRuntime")!=null)return 24;
         if(setup){
+            var oldGpu=gpu;var oldNvidia=nvidia;var oldAmd=amd;var oldTotal=totalMiB;
+            try{
+                foreach(string device in new[]{"Radeon RX test","Intel Arc test","GTX test","RTX test"}){
+                    gpu=device;nvidia=device=="GTX test"||device=="RTX test";amd=device.StartsWith("Radeon");
+                    if(Preset(0)[0]!=(device=="RTX test"?"dlss":"fsr"))return 115;
+                    foreach(int capacity in new[]{4096,6144,8192,12288,16384,24576}){
+                        totalMiB=capacity;
+                        if(BudgetMiB()<=0 || BudgetMiB()>=capacity || EstimateMiB()<=0)return 116;
+                    }
+                }
+            }finally{gpu=oldGpu;nvidia=oldNvidia;amd=oldAmd;totalMiB=oldTotal;}
             if(Fields.Any(key=>!Get<TextBox>(key+"Path").IsVisible || !Get<Button>("Pick"+key).IsVisible))return 25;
             if(!Get<Grid>("Paths").IsVisible || Get<Button>("Check").IsEnabled)return 22;
             Preview("first-run.png");

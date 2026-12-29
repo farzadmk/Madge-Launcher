@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
 
 partial class Launcher {
     // The portable Windows subset of Madge's budget.ts. The shared model is
@@ -30,6 +31,9 @@ partial class Launcher {
     readonly DispatcherTimer monitor=new DispatcherTimer{Interval=TimeSpan.FromSeconds(5)};
     static int Round(double n){return (int)Math.Round(n,MidpointRounding.AwayFromZero);}
     static int Clamp(int n,int min,int max){return Math.Max(min,Math.Min(max,n));}
+    bool SupportsDlss(){
+        return nvidia && gpu.IndexOf("RTX",StringComparison.OrdinalIgnoreCase)>=0;
+    }
     int BudgetMiB(){
         // A recent Windows allowance on this adapter is more useful than a
         // fixed percentage of the card. Only the budget transfers across presets.
@@ -64,7 +68,7 @@ partial class Launcher {
         bool x=Value("console")=="series-x";
         int tier=BudgetMiB()<m.split?0:1;
         string up=Value("upscaler"),scale=Value("upscaler_mode");
-        bool enabled=up!="off",dlss=nvidia && (up=="dlss" || up=="auto");
+        bool enabled=up!="off",dlss=SupportsDlss() && (up=="dlss" || up=="auto");
         var dimensions=OutputResolution().Split('x');
         int width=Int32.Parse(dimensions[0]),height=Int32.Parse(dimensions[1]);
         double pixels=(double)width*height, delta=(pixels-m.output_pixels)/1e6;
@@ -87,12 +91,12 @@ partial class Launcher {
         int effects=dlss && Value("ray_reconstruction")=="on"?m.rr[tier]+extra:0;
         int fg=Array.IndexOf(new[]{"2x","3x","4x"},Value("frame_generation"));
         string generator=Value("frame_generator");
-        bool alternate=generator=="fsr"||generator=="xess"||!nvidia;
-        if(!nvidia && generator=="dlss" && fg>0)fg=0;
+        bool alternate=generator=="fsr"||generator=="xess"||!SupportsDlss();
+        if(!SupportsDlss() && generator=="dlss" && fg>0)fg=0;
         if(enabled && fg>=0)effects+=m.fg[fg]+(alternate?m.alternate_generator:0)+extra;
         if(nvidia && enabled && Value("frame_warp")=="on" && (fg<0||!alternate))
             effects+=(fg>=0?m.warp_with_fg:m.warp)+Math.Max(0,Round(delta*m.warp_rate));
-        if(nvidia && enabled && Value("neural_rendering")=="on"){
+        if(SupportsDlss() && enabled && Value("neural_rendering")=="on"){
             string ns=Value("neural_rendering_scale"),np=Value("neural_rendering_passes");
             double nr=ns=="25%"?.25:ns=="50%"?.5:ns=="75%"?.75:1;
             int passes=totalMiB<=8192?1:np=="3x"?3:np=="2x"?2:1;
@@ -135,8 +139,75 @@ partial class Launcher {
         Get<TextBlock>("Device").Text=totalMiB>0?gpu+"   •   "+(totalMiB/1024.0).ToString("F1")+" GB":gpu=="your GPU"?"GPU memory estimate":gpu;
         Get<TextBlock>("Memory").Text=liveMiB<0?"Unavailable":String.Format("{0:F1} of {1:F1} GB",liveMiB/1024.0,totalMiB/1024.0);
     }
-    // A read-only adapter fallback for systems without NVIDIA's utility.
+    // DXGI_ADAPTER_DESC1, x64. Keep the LUID to query only this adapter's
+    // dedicated memory on hybrid PCs. Never add a second GPU's free space.
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct AdapterInfo {
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Name;
+        public uint Vendor,Device,SubSys,Revision;
+        public ulong Dedicated,SystemBytes,Shared,Luid;
+        public uint Flags;
+    }
+    [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid,out IntPtr factory);
+    delegate int EnumPreferred(IntPtr self,uint index,uint preference,ref Guid iid,out IntPtr adapter);
+    delegate int GetInfo(IntPtr self,out AdapterInfo info);
+    static Delegate Method(IntPtr self,int slot,Type type){
+        return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(self),slot*IntPtr.Size),type);
+    }
+    static AdapterInfo? Preferred(){
+        Guid factoryId=new Guid("c1b6694f-ff09-44a9-b03c-77900a0a1d17");
+        Guid adapterId=new Guid("29038f61-3839-4626-91fd-086879011a05");
+        IntPtr factory;
+        if(CreateDXGIFactory1(ref factoryId,out factory)<0)return null;
+        try{
+            // IDXGIFactory6::EnumAdapterByGpuPreference, HIGH_PERFORMANCE.
+            var next=(EnumPreferred)Method(factory,29,typeof(EnumPreferred));
+            AdapterInfo? fallback=null;
+            for(uint i=0;i<64;i++){
+                IntPtr adapter;
+                if(next(factory,i,2,ref adapterId,out adapter)<0)break;
+                try{
+                    AdapterInfo info;
+                    // IDXGIAdapter1::GetDesc1. Skip remote and software devices.
+                    if(((GetInfo)Method(adapter,10,typeof(GetInfo)))(adapter,out info)<0 ||
+                       (info.Flags&3)!=0 || String.IsNullOrWhiteSpace(info.Name))continue;
+                    if(info.Dedicated>=1024UL*1024*1024)return info;
+                    if(!fallback.HasValue)fallback=info;
+                }finally{Marshal.Release(adapter);}
+            }
+            return fallback;
+        }finally{Marshal.Release(factory);}
+    }
+    [DllImport("pdh.dll",CharSet=CharSet.Unicode)] static extern uint PdhOpenQuery(string source,IntPtr data,out IntPtr query);
+    [DllImport("pdh.dll",CharSet=CharSet.Unicode)] static extern uint PdhAddEnglishCounter(IntPtr query,string path,IntPtr data,out IntPtr counter);
+    [DllImport("pdh.dll")] static extern uint PdhCollectQueryData(IntPtr query);
+    [DllImport("pdh.dll")] static extern uint PdhGetFormattedCounterValue(IntPtr counter,uint format,IntPtr type,out CounterValue value);
+    [DllImport("pdh.dll")] static extern uint PdhCloseQuery(IntPtr query);
+    [StructLayout(LayoutKind.Explicit)]
+    struct CounterValue { [FieldOffset(0)] public uint Status; [FieldOffset(8)] public long Bytes; }
+    static int DedicatedUsage(ulong luid){
+        IntPtr query,counter;
+        if(PdhOpenQuery(null,IntPtr.Zero,out query)!=0)return -1;
+        try{
+            var path=String.Format(@"\GPU Adapter Memory(luid_0x{0:X8}_0x{1:X8}_phys_0)\Dedicated Usage",luid>>32,(uint)luid);
+            CounterValue value;
+            if(PdhAddEnglishCounter(query,path,IntPtr.Zero,out counter)!=0 || PdhCollectQueryData(query)!=0 ||
+               PdhGetFormattedCounterValue(counter,0x400,IntPtr.Zero,out value)!=0 || value.Status>1 || value.Bytes<0)return -1;
+            return checked((int)(value.Bytes>>20));
+        }finally{PdhCloseQuery(query);}
+    }
+    ulong adapterLuid;
     void Adapter(){
+        try{
+            var preferred=Preferred();
+            if(preferred.HasValue){
+                var info=preferred.Value;
+                gpu=info.Name.Trim().Replace("NVIDIA GeForce ","");
+                nvidia=info.Vendor==0x10de;amd=info.Vendor==0x1002;
+                totalMiB=(int)(info.Dedicated>>20);
+                adapterLuid=info.Luid;
+            }
+        }catch(Exception){}
         try{
             using(var root=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")){
                 if(root==null)return;
@@ -146,6 +217,13 @@ partial class Launcher {
                     using(var key=root.OpenSubKey(id)){
                         if(key==null)continue;
                         var name=key.GetValue("DriverDesc") as string;
+                        if(adapterLuid!=0){
+                            if(name!=null && String.Equals(name.Trim().Replace("NVIDIA GeForce ",""),gpu,StringComparison.OrdinalIgnoreCase)){
+                                adapterDriver=key.GetValue("DriverVersion") as string;
+                                return;
+                            }
+                            continue;
+                        }
                         object bytes=key.GetValue("HardwareInformation.qwMemorySize");
                         if(name==null || !(bytes is long) || (long)bytes/1048576<=totalMiB)continue;
                         totalMiB=(int)((long)bytes/1048576);
@@ -158,7 +236,14 @@ partial class Launcher {
         }catch(Exception){}
     }
     sealed class Sample {public string Name,Driver; public int Used,Total;}
-    static Sample ReadGpu(){
+    Sample ReadGpu(){
+        if(adapterLuid!=0){
+            try{
+                int used=DedicatedUsage(adapterLuid);
+                if(used>=0 && totalMiB>0)return new Sample{Name=gpu,Used=used,Total=totalMiB,Driver=adapterDriver};
+            }catch(Exception){}
+        }
+        if(!nvidia && gpu!="your GPU")return null;
         try{
             string exe=Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe");
             if(!File.Exists(exe))return null;
@@ -172,14 +257,15 @@ partial class Launcher {
                     if(fields.Length==4 && Int32.TryParse(fields[1],out used) && Int32.TryParse(fields[2],out total) && total>0 && used>=0 && (best==null || total>best.Total))
                         best=new Sample{Name=fields[0].Trim().Replace("NVIDIA GeForce ",""),Used=used,Total=total,Driver=fields[3].Trim()};
                 }
-                return best;
+                return best!=null && (gpu=="your GPU" || String.Equals(gpu,best.Name,StringComparison.OrdinalIgnoreCase))?best:null;
             }
         }catch(Exception){return null;}
     }
     void AcceptGpu(Sample sample){
         liveMiB=-1;
         if(sample!=null){
-            adapterDriver=sample.Driver;gpu=sample.Name;liveMiB=sample.Used;totalMiB=sample.Total;nvidia=true;amd=false;
+            if(gpu=="your GPU")nvidia=true;
+            adapterDriver=sample.Driver;gpu=sample.Name;liveMiB=sample.Used;totalMiB=sample.Total;
         }
     }
     async void RefreshGpu(){
@@ -192,9 +278,9 @@ partial class Launcher {
         }finally{refreshing=false;}
     }
     void Gpu(){
-        Adapter();AcceptGpu(ReadGpu());
+        Adapter();
         monitor.Tick+=delegate{RefreshGpu();};
-        w.Loaded+=delegate{if(!testing)monitor.Start();};
+        w.Loaded+=delegate{if(!testing){monitor.Start();RefreshGpu();}};
         w.Closed+=delegate{monitor.Stop();};
     }
 }

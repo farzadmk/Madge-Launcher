@@ -132,8 +132,8 @@ pub fn settings_stats() -> (Option<f32>, Option<larp_overlay::Vram>) {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         settings_fps(&mut last, Instant::now(), crate::frame::current())
     };
-    let groups = crate::host::host().and_then(|h| h.video_memory_groups());
-    (fps, groups.map(|[local, _]| vram(local)))
+    let local = crate::host::host().and_then(|h| h.local_video_memory());
+    (fps, local.map(vram))
 }
 
 fn settings_fps(last: &mut Option<(Instant, u64)>, now: Instant, frames: u64) -> Option<f32> {

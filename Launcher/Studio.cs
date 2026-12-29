@@ -117,7 +117,7 @@ partial class Launcher {
     static readonly string[] PresetKeys={"upscaler","upscaler_mode","texture_detail","draw_scale","crowd_density","traffic_density"};
     string[] Preset(int n){
         string density=new[]{"40%","50%","75%","100%"}[n];
-        return new[]{gpu.Contains("RTX")?"dlss":"fsr",new[]{"performance","balanced","quality","quality"}[n],
+        return new[]{SupportsDlss()?"dlss":"fsr",new[]{"performance","balanced","quality","quality"}[n],
             n==0?"1 level down":"full",new[]{"50%","70%","80%","100%"}[n],density,density};
     }
     void UsePreset(int n){

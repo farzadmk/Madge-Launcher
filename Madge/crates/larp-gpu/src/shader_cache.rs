@@ -510,7 +510,7 @@ fn output_key(
     rules: &[u8; 32],
     container: &[u8],
 ) -> CacheKey {
-    let input = [
+    CacheKey::for_parts(id, 3, &[
         b"vodka out\0".as_slice(),
         &FORMAT.to_le_bytes(),
         signature,
@@ -518,9 +518,7 @@ fn output_key(
         &[u8::from(wave32), u8::from(diagnostics)],
         rules,
         container,
-    ]
-    .concat();
-    CacheKey::for_version(id, 3, &input)
+    ])
 }
 
 fn translation_key(state: &BuildState, container: &[u8], variant: Variant, strips: Strips) -> Lookup {
@@ -751,16 +749,13 @@ fn cache_key(
     container: &[u8],
 ) -> CacheKey {
     let _zone = larp_tracy::zone!("cache: look up");
-    let input = [
+    // Keep version 2 and its byte layout so existing warm caches still hit.
+    CacheKey::for_parts(id, 2, &[
         &build[..],
-        &[u8::from(wave32)],
-        &[u8::from(diagnostics)],
+        &[u8::from(wave32), u8::from(diagnostics)],
         &rules[..],
         container,
-    ]
-    .concat();
-    // Version 2 distinguishes translations made for 32-lane hosts.
-    CacheKey::for_version(id, 2, &input)
+    ])
 }
 
 struct Opened {
@@ -2008,6 +2003,30 @@ mod tests {
             &[7; 32],
             b"container",
         )
+    }
+
+    #[test]
+    fn multi_slice_shader_keys_keep_existing_cache_entries() {
+        for len in [0, 1, 960, 1024, 16384, 131073] {
+            let payload = vec![0x51; len];
+            let id = variant_id(Variant::Quad);
+            let build = [5; 32];
+            let rules = [9; 32];
+            let signature = [7; 16];
+            let digest = 1234567u64;
+            for flags in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                let [wave, diag] = flags.map(|v| v != 0);
+                let source = [build.as_slice(), &flags, &rules, &payload].concat();
+                let output = [
+                    b"vodka out\0".as_slice(), &FORMAT.to_le_bytes(), &signature,
+                    &digest.to_be_bytes(), &flags, &rules, &payload,
+                ].concat();
+                assert_eq!(cache_key(id, &build, wave, diag, &rules, &payload),
+                           CacheKey::for_version(id, 2, &source));
+                assert_eq!(output_key(id, &signature, digest, wave, diag, &rules, &payload),
+                           CacheKey::for_version(id, 3, &output));
+            }
+        }
     }
 
     #[test]
