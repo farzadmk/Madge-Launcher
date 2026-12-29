@@ -4,21 +4,32 @@ A Windows x64 launcher based on VODKA Continued. The ZIP includes the runtime. Y
 
 [Download the Windows ZIP](https://github.com/farzadmk/Madge-Launcher/releases/latest/download/Madge-Launcher-Windows-x64.zip) · [Release history](https://github.com/farzadmk/Madge-Launcher/releases) · [Launcher preview](docs/customize.png)
 
-## Tested performance
+## 4K performance test · Madge v1.6.2
 
 **GeForce RTX 4060 8 GB** · Core i7-13700 · 32 GB RAM · Windows 11 Pro
 
-The RTX 4060 is the only GPU tested here. In an outdoor roadside scene, the game rendered **33 FPS** and displayed **66 FPS** with DLSS 2× frame generation. The extra frames smooth out motion while the game still renders a new frame about every 30 ms.
+**Test settings** — Series X, hardware ray tracing on, 2560 × 1440 upscaled to 3840 × 2160 with DLSS or FSR Quality, frame generation off. Both runs used full textures, 100% draw distance, pedestrian density and traffic density, with runtime mods off.
 
-| Gameplay capture | Reading |
-| --- | --- |
-| Internal resolution → display | 1280 × 720 → 1920 × 1080 |
-| Rendered frame time | 30.2 ms |
-| 1% low / 0.1% low | 30 FPS / 27 FPS |
-| GPU utilization | 99% |
-| VRAM in use | 4.2 GB |
+| Upscaler | Rendered FPS | Mean frame time | Frames / seconds | Session peak VRAM |
+| --- | ---: | ---: | ---: | ---: |
+| DLSS Quality | 16.52 | 60.53 ms | 1,022 / 61.86 | 6.38 GiB |
+| FSR Quality | 16.05 | 62.32 ms | 990 / 61.70 | 6.60 GiB |
 
-These are overlay readings from one scene on VODKA Continued 1.1.3. Performance can vary with traffic, location and settings.
+These averages cover 12 consecutive gameplay intervals per run in an outdoor roadside scene on one PC with NVIDIA driver 621.47. The 4K window ran on a 1080p desktop. Traffic varied, a background build ran during the FSR test, and both runs logged asset read failures that may affect image quality. **No official score or fidelity rating is available.**
+
+### How the community test works
+
+| Milestone | Cumulative points | What testers verify |
+| --- | ---: | --- |
+| Executable starts | 6 | The program loads and begins executing its own code. |
+| First frame | 12 | A logo, loading screen or intro appears. |
+| Main menu | 18 | The title screen or menu responds to input. |
+| In the world | 24 | The story world loads and renders. |
+| Playable | 30 | The player can move and use the HUD or pause menu. |
+
+After Playable, **frame rate** contributes up to 35 points using the median tester FPS divided by 30. Results above 60 FPS can earn bonus points. **Graphical fidelity** contributes up to 35 points based on comparison with Xbox Series X. It receives full weight from 20 FPS and scales down proportionally below that.
+
+Each milestone needs three testers. From In the world onward, each report needs a screenshot or log. A mode needs 25 testers measuring both frame rate and picture quality to qualify. Reports expire after 14 days. Fidelity reports lose half their weight every two days, with more weight given to screenshots and frame-time logs and less to new accounts.
 
 ## Measured VRAM at 1080p
 
