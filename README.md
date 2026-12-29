@@ -19,6 +19,8 @@ These averages cover 12 consecutive gameplay intervals per run in an outdoor roa
 
 ### How the community test works
 
+The test settings and scoring rules come from [Portwatch VI](https://portwatch-vi.xyz/). The RTX 4060 results above were measured locally with Madge v1.6.2.
+
 | Milestone | Cumulative points | What testers verify |
 | --- | ---: | --- |
 | Executable starts | 6 | The program loads and begins executing its own code. |
