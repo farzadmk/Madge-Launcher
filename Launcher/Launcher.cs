@@ -1,0 +1,436 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Markup;
+using System.Windows.Threading;
+using System.Windows.Media.Imaging;
+using System.Reflection;
+using System.Threading;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+
+[assembly: AssemblyTitle("Madge Launcher")]
+[assembly: AssemblyProduct("Madge")]
+[assembly: AssemblyVersion("1.6.0.0")]
+
+partial class Launcher {
+    const string Title="Madge Launcher";
+    const string GameName="game_scarlett_master.exe";
+    static readonly string[] Runners={"madge.exe","vodka-continued.exe","vodka.exe"};
+    static readonly string Home=AppDomain.CurrentDomain.BaseDirectory;
+    string Config=Path.Combine(Home,"Madge.local.ini");
+    static readonly string[] Fields={"Game","ModGame","Data"};
+    static readonly string[] Modes={"Modded","Performance","Clean"};
+    static string Full(string path) {
+        path=path.Trim().Trim('"');
+        return path==""?"":Path.GetFullPath(Path.Combine(Home,path));
+    }
+    static string Portable(string path) {
+        return path.StartsWith(Home,StringComparison.OrdinalIgnoreCase)?path.Substring(Home.Length):path;
+    }
+    string[] paths={"","",""};
+    // Keep the existing local data, bindings and plug-in layout on upgrades.
+    string Root=Home;
+    string modRunner;
+    string Data {get{return paths[2]==""?Path.Combine(Root,"data"):paths[2];}}
+    string Game {get{return mode!=2 && paths[1]!=""?paths[1]:paths[0];}}
+    string Runner {get{return mode!=2 && paths[1]!="" && modRunner!=null?modRunner:BuiltIn;}}
+    string Work {get{return Path.GetDirectoryName(Runner);}}
+    void LocateLocalFiles(){
+        string old=Path.Combine(Home,"VRAM-Test");
+        Root=(paths[1].StartsWith(old+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
+              paths[2].StartsWith(old+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))?old:Home;
+        // The local VISE loader needs to be next to the executable. Only use
+        // a staged copy that is byte-identical to the embedded release.
+        string local=Path.Combine(Root,"Modded","madge.exe");
+        modRunner=paths[1]!="" && File.Exists(local) && Digest(local)==runtimeHash?local:null;
+    }
+    bool TrueKeys {get{return Game!="" && File.Exists(Path.Combine(Path.GetDirectoryName(Game),"truekeys.ini"));}}
+    string Bindings {get{return TrueKeys?Path.Combine(Path.GetDirectoryName(Game),"bindings.ini"):Path.Combine(Root,"bindings.ini");}}
+    string Mods {get{return Path.Combine(paths[1]!="" && modRunner!=null?Path.GetDirectoryName(modRunner):Root,"mods");}}
+    string SaveRoot {get{return Path.Combine(Data,"7952987A","saves");}}
+    Window w;
+    int mode=2;
+    string resolutionOverride="";
+    Process child;
+    bool checking;
+    readonly Queue<string> log=new Queue<string>();
+    DispatcherTimer poll=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(500)};
+    T Get<T>(string name) where T:FrameworkElement {return (T)w.FindName(name);}
+    void Click(string name,Action action){Get<Button>(name).Click+=delegate{try{action();}catch(Exception e){Error(e.Message);}};}
+    void Error(string s){MessageBox.Show(w,s,Title,MessageBoxButton.OK,MessageBoxImage.Warning);}
+    static bool Running(){
+        foreach(string name in Runners)
+            foreach(var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(name)))using(p){if(!p.HasExited)return true;}
+        return false;
+    }
+    void Status(string s,bool ok){
+        Get<TextBlock>("Status").Text=s;
+        Get<System.Windows.Shapes.Ellipse>("Led").Fill=ok?Brushes.Aquamarine:Brushes.PeachPuff;
+    }
+    static string Setting(string[] lines,string key){
+        foreach(string l in lines){
+            var pair=l.Split(new[]{'='},2);
+            if(pair.Length==2 && pair[0].Trim()==key)return pair[1].Trim();
+        }
+        return "";
+    }
+    void Load(){
+        if(File.Exists(Config)){
+            string[] lines=File.ReadAllLines(Config);
+            for(int i=0;i<Fields.Length;i++){
+                try{paths[i]=Full(Setting(lines,Fields[i]));}catch(ArgumentException){paths[i]="";}catch(NotSupportedException){paths[i]="";}
+            }
+            cacheOverride=Setting(lines,"ShaderCache");
+            resolutionOverride=Setting(lines,"Resolution"); ReadProfiles(lines);
+            int saved=Array.IndexOf(Modes,Setting(lines,"Mode"));
+            if(saved>=0)mode=saved;
+        }
+        if(paths[0]=="")paths[0]=new[]{GameName,@"game\"+GameName}.Select(Full).FirstOrDefault(File.Exists)??"";
+        LocateLocalFiles();
+    }
+    void Write(string[] selected,string cache=null){
+        var lines=Fields.Select((key,i)=>key+"="+Portable(selected[i])).Concat(new[]{"Mode="+Modes[mode],"Resolution="+resolutionOverride}).Concat(ProfileLines());
+        string location=cache??cacheOverride;
+        if(location!="")lines=lines.Concat(new[]{"ShaderCache="+location});
+        string tmp=Config+"."+Guid.NewGuid().ToString("N")+".tmp";
+        File.WriteAllLines(tmp,lines);
+        if(File.Exists(Config))File.Replace(tmp,Config,null);else File.Move(tmp,Config);
+    }
+    void Setup(bool show){
+        Get<StackPanel>("Tools").IsEnabled=!show;
+        Get<Grid>("Main").IsEnabled=!show;
+        Get<Grid>("Paths").Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        Get<Button>("Play").IsDefault=!show;
+        Get<Button>("Save").IsDefault=show;
+        if(show){
+            for(int i=0;i<Fields.Length;i++)Get<TextBox>(Fields[i]+"Path").Text=paths[i];
+            Get<TextBox>("GamePath").Focus();
+        }
+    }
+    void Pick(int i){
+        var field=Get<TextBox>(Fields[i]+"Path");
+        if(i==2){
+            using(var dlg=new System.Windows.Forms.FolderBrowserDialog()){
+                dlg.Description="Choose the data folder that holds the title's saves and settings.";
+                if(Directory.Exists(field.Text))dlg.SelectedPath=field.Text;
+                if(dlg.ShowDialog()==System.Windows.Forms.DialogResult.OK)field.Text=dlg.SelectedPath;
+            }
+        }else{
+            var dlg=new Microsoft.Win32.OpenFileDialog{Title="Select the game executable",
+                Filter="Game executable|"+GameName};
+            if(File.Exists(field.Text))dlg.InitialDirectory=Path.GetDirectoryName(field.Text);
+            if(dlg.ShowDialog(w)==true)field.Text=dlg.FileName;
+        }
+    }
+    static string Validate(string[] p,bool mods){
+        if(!File.Exists(p[0])||!String.Equals(Path.GetFileName(p[0]),GameName,StringComparison.OrdinalIgnoreCase))
+            return "Choose "+GameName+" in your game folder.";
+        if(mods && p[1]!="" && (!File.Exists(p[1])||!String.Equals(Path.GetFileName(p[1]),GameName,StringComparison.OrdinalIgnoreCase)))
+            return "Select a valid modded game executable or clear that field.";
+        if(p[2]!="" && !Directory.Exists(p[2]))return "Choose an existing data folder or clear that field.";
+        return null;
+    }
+    void Save(){
+        string[] selected=Fields.Select(key=>Full(Get<TextBox>(key+"Path").Text)).ToArray();
+        string problem=Validate(selected,true);
+        if(problem!=null){Error(problem);return;}
+        Write(selected);paths=selected;LocateLocalFiles();Setup(false);Update();
+    }
+    void Update(){
+        string problem=Validate(paths,mode!=2);
+        bool valid=problem==null;
+        string[] lines={};
+        if(valid){
+            try{lines=File.ReadAllLines(Path.Combine(Data,"7952987A","settings.ini"));}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        baseline=lines;
+        if(valid)ReadObservations(Path.Combine(Data,"7952987A"),!testing);
+        else {observations.Clear();historyFolder=lastStamp="";}
+        string version=valid?FileVersionInfo.GetVersionInfo(Runner).ProductVersion:null;
+        Get<TextBlock>("Version").Text=String.IsNullOrEmpty(version)?"Launcher":"v"+version;
+        if(!valid)Get<TextBlock>("Details").Text=problem;
+        foreach(string item in new[]{"Mods","Saves","Keys","Check"})Get<Button>(item).IsEnabled=valid;
+        Get<Button>("Play").IsEnabled=true;
+        Get<TextBlock>("PlayLabel").Text=valid?"PLAY":"SET UP";
+        Status(valid?"Ready to play":"Setup needed",valid);Studio();
+    }
+    void Open(string path,bool edit){
+        if(edit){
+            if(!File.Exists(path)){Error("Controls have not been created yet. Start the game and use F10 to configure them.");return;}
+            Process.Start(Path.Combine(Environment.SystemDirectory,"notepad.exe"),"\""+path+"\"");
+        }else{
+            Directory.CreateDirectory(path);
+            Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
+        }
+    }
+    ProcessStartInfo Command(bool check){
+        var info=new ProcessStartInfo(Runner,"run \""+Game+"\" --console "+Value("console")+(check?"":" --execute"+(mode==2?"":" -- -skipToIIS"))){
+            WorkingDirectory=Work,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=check,RedirectStandardError=check
+        };
+        var env=info.EnvironmentVariables;
+        if(resolutionOverride!="")env["LARP_RESOLUTION"]=resolutionOverride;
+        env["LARP_GAME_DIR"]=Path.GetDirectoryName(Game);
+        env["LARP_DATA_DIR"]=Data;
+        env["LARP_CACHE_DIR"]=CacheFolder;
+        env["LARP_MNK_BINDINGS"]=Bindings;
+        if(TrueKeys)env["LARP_MOUSE_RAW_THREAD"]="0";
+        env["LARP_NO_MODS"]=mode==2?"1":"0";
+        env["LARP_MODS_DIR_ONLY"]="1";
+        env["LARP_MODS_DIR"]=Mods;
+        ApplyProfile(info);
+        if(mode==1)env["LARP_UPSCALER_SCALE"]="balanced";
+        foreach(string name in new[]{"shader-replace","dlss","fsr","streamline","xess"}){
+            string dir=Path.Combine(RuntimeFolder,name);
+            if(name!="shader-replace" && Root!=Home && Directory.Exists(Path.Combine(Home,name)))
+                dir=Path.Combine(Home,name);
+            if(Directory.Exists(dir))env[name=="shader-replace"?"LARP_SHADER_REPLACE":name=="streamline"?"LARP_STREAMLINE_DIR":"LARP_"+name.ToUpperInvariant()+"_PATH"]=dir;
+        }
+        return info;
+    }
+    void Capture(object _,DataReceivedEventArgs e){
+        if(e.Data==null)return;
+        lock(log){if(log.Count==180)log.Dequeue();log.Enqueue(e.Data.Substring(0,Math.Min(2048,e.Data.Length)));}
+    }
+    void Launch(bool check){
+        if(child!=null || installing)return;
+        if(Validate(paths,mode!=2)!=null){Setup(true);return;}
+        if(Running()){Error("A runtime is already open. Close it before starting another session.");return;}
+        if(!File.Exists(Runner) || Digest(Runner)!=runtimeHash){Error("Restart Madge to restore its built-in files.");return;}
+        try{CheckCache(CacheFolder);}
+        catch(Exception e){SelectTab(4);EditCache(true);CacheError(e);return;}
+        var p=new Process{StartInfo=Command(check)};
+        if(check){log.Clear();p.OutputDataReceived+=Capture;p.ErrorDataReceived+=Capture;}
+        p.Start();
+        child=p;
+        checking=check;
+        Get<Button>("UpdateButton").IsEnabled=false;
+        if(check){p.BeginOutputReadLine();p.BeginErrorReadLine();}
+        Get<Button>("Play").IsEnabled=Get<Button>("Check").IsEnabled=Get<Button>("Setup").IsEnabled=Get<UniformGrid>("Modes").IsEnabled=false;
+        Get<Grid>("Body").IsEnabled=Get<UniformGrid>("Presets").IsEnabled=Get<Button>("Mode").IsEnabled=Get<Button>("Arrow").IsEnabled=false;
+        Get<TextBlock>("PlayLabel").Text=check?"Checking…":"Running";
+        Status(check?"Checking setup…":"Game running",true);
+        if(!check){
+            try{Write(paths);}catch(IOException){}catch(UnauthorizedAccessException){}
+            w.WindowState=WindowState.Minimized;
+        }
+        poll.Start();
+    }
+    void Finished(){
+        if(child==null||!child.HasExited)return;
+        poll.Stop();
+        child.WaitForExit();
+        int result=child.ExitCode;
+        child.Dispose();child=null;Get<Button>("UpdateButton").IsEnabled=true;
+        Get<Grid>("Body").IsEnabled=Get<UniformGrid>("Presets").IsEnabled=Get<Button>("Mode").IsEnabled=Get<Button>("Arrow").IsEnabled=true;
+        Get<Button>("Setup").IsEnabled=Get<UniformGrid>("Modes").IsEnabled=true;
+        Update();
+        if(!checking)w.WindowState=WindowState.Normal;
+        string location="";
+        if(checking)try{
+            string file=Full("Madge-check.log");
+            File.WriteAllLines(file,log);location="\n"+file;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        if(result!=0){
+            Status(checking?"Setup check failed":"Launch failed",false);
+            Error(checking?"The setup check failed with code "+result+location:"The game stopped with exit code "+result+". Run Check setup to inspect the selected files.");
+        }else if(checking)Status("Setup check passed",true);
+    }
+    Launcher(bool isTest){
+        testing=isTest;
+        using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Window.xaml"))w=(Window)XamlReader.Load(s);
+        double scale=Math.Min(1,Math.Min(SystemParameters.WorkArea.Width/1160,SystemParameters.WorkArea.Height/744));
+        w.Width=1160*scale; w.Height=744*scale;
+        InitDesign();
+        InitUpdates();
+        InitStudio();
+        InitCache();
+        Get<Grid>("Bar").MouseLeftButtonDown+=delegate(object o,System.Windows.Input.MouseButtonEventArgs e){if(e.LeftButton==System.Windows.Input.MouseButtonState.Pressed) w.DragMove();};
+        Click("Quit",w.Close);
+        Click("Min",delegate{w.WindowState=WindowState.Minimized;});
+        Click("Mods",delegate{Open(Mods,false);});
+        Click("Saves",delegate{Open(SaveRoot,false);});
+        Click("Keys",delegate{Open(TrueKeys?Path.Combine(Path.GetDirectoryName(Game),"truekeys.ini"):Bindings,true);});
+        Click("Play",delegate{Launch(false);});
+        Click("Check",delegate{Launch(true);});
+        Click("Setup",delegate{Setup(true);});
+        Click("Cancel",delegate{Setup(false);});
+        Click("Save",Save);
+        for(int i=0;i<Fields.Length;i++){int n=i;Click("Pick"+Fields[i],delegate{Pick(n);});}
+        poll.Tick+=delegate{Finished();};
+        Load();
+        var modes=Get<UniformGrid>("Modes");
+        for(int i=0;i<3;i++){
+            int n=i;
+            ((RadioButton)modes.Children[i]).Checked+=delegate{mode=n;Update();};
+        }
+        ((RadioButton)modes.Children[mode]).IsChecked=true;
+        w.Activated+=delegate{if(child==null)Update();};
+        w.StateChanged+=delegate{if(w.WindowState!=WindowState.Minimized)RefreshGpu();};
+        if(Validate(paths,mode!=2)!=null)Setup(true);
+    }
+    void Preview(string file){
+        var page=Get<Grid>("Page");
+        page.Measure(new Size(1160,744));page.Arrange(new Rect(0,0,1160,744));page.UpdateLayout();
+        var bitmap=new RenderTargetBitmap(1160,744,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(page);
+        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using(var f=File.Create(Full(file)))encoder.Save(f);
+    }
+    int Test(bool setup){
+        testing=true;
+        if(!setup && Running())return 20;
+        w.ShowInTaskbar=false;
+        w.ShowActivated=false;
+        w.Opacity=0;
+        w.Show();
+        w.UpdateLayout();
+        if(!w.IsLoaded || Get<Button>("Play").ActualWidth<170)return 21;
+        if(Fields.Length!=3 || !File.Exists(BuiltIn) || w.FindName("RuntimePath")!=null || w.FindName("PickRuntime")!=null)return 24;
+        if(setup){
+            if(Fields.Any(key=>!Get<TextBox>(key+"Path").IsVisible || !Get<Button>("Pick"+key).IsVisible))return 25;
+            if(!Get<Grid>("Paths").IsVisible || Get<Button>("Check").IsEnabled)return 22;
+            Preview("first-run.png");
+            Get<Button>("Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Get<Button>("Play").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(!Get<Grid>("Paths").IsVisible || child!=null)return 23;
+            w.Close();return 0;
+        }
+        for(int i=0;i<3;i++){
+            ((RadioButton)Get<UniformGrid>("Modes").Children[i]).IsChecked=true;
+            if(mode!=i || Validate(paths,i!=2)!=null)return 10+i;
+            if(i==0){
+                TestCacheFolder();
+                var saved=new Dictionary<string,string>(Overrides);
+                var priorTotal=totalMiB;var priorLive=liveMiB;var priorNvidia=nvidia;var priorAmd=amd;var priorGpu=gpu;var priorBase=baseline;
+                totalMiB=8192;liveMiB=1400;nvidia=true;amd=false;gpu="RTX test";baseline=new string[0];
+                profiles[profile]=new Dictionary<string,string>{{"resolution","1920x1080"},{"frame_generation","2x"},{"frame_generator","dlss"}};
+                UsePreset(0);
+                var estimate=Get<TextBlock>("Estimate").Text;
+                var live=Get<TextBlock>("Memory").Text;
+                double lowWidth=Get<Border>("Meter").Width;
+                if(EstimateMiB()!=5685)return 81;
+                UsePreset(1);
+                if(Get<TextBlock>("Estimate").Text==estimate || Get<Border>("Meter").Width<=lowWidth)return 82;
+                UsePreset(3);
+                if(EstimateMiB()!=5940 || Get<TextBlock>("Memory").Text!=live)return 83;
+                var records=observations.ToArray();observations.Clear();
+                var driver=adapterDriver;adapterDriver="test";
+                var obs=new Observation{schema=1,windows=8,totalSamples=7200,medianBudgetMb=7000,medianUsedMb=4800,peakUsedMb=5250,
+                    gpu="RTX test",driverVersion="test",console="series-s",resolution="1920x1080",upscaler="dlss",upscalerMode="quality",
+                    textureDetail="full",frameGeneration="2x",frameGenerator="dlss",modsEnabled=true,drawScale="80%",crowdDensity="75%",trafficDensity="75%"};
+                observations.Add(obs);MemoryView();
+                if(!obs.Valid() || Get<TextBlock>("Source").Text!="Estimated VRAM")return 87;
+                UsePreset(2);
+                if(Get<TextBlock>("Source").Text!="Recorded VRAM" || Get<Border>("Meter").Width!=205.5)return 88;
+                foreach(string key in new[]{"draw_scale","crowd_density","traffic_density"}){
+                    Choose(key,"100%");
+                    if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 89;
+                    UsePreset(2);
+                }
+                // Round-trip two measured presets through disk and reopen the history
+                // without the latest file. No test data enters a player's data folder.
+                var prevFolder=historyFolder;var prevStamp=lastStamp;
+                string testDir=Path.Combine(Home,".vram-test-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(testDir);
+                string latest=Path.Combine(testDir,"vram-observed.json");
+                string archive=Path.Combine(testDir,"madge-vram-history.json");
+                try{
+                    var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+                    File.WriteAllText(latest,json.Serialize(obs));ReadObservations(testDir,true);
+                    var quality=json.Deserialize<Observation>(json.Serialize(obs));
+                    quality.drawScale=quality.crowdDensity=quality.trafficDensity="100%";
+                    quality.peakUsedMb=6048;quality.maxPressureLevel=1;
+                    File.WriteAllText(latest,json.Serialize(quality));ReadObservations(testDir,true);
+                    File.WriteAllText(latest,"{");
+                    historyFolder="";ReadObservations(testDir,true);MemoryView();
+                    if(observations.Count!=2 || Get<Border>("Meter").Width!=205.5)return 93;
+                    UsePreset(3);
+                    if(Get<TextBlock>("Fit").Text!="Pressure seen" || Math.Abs(Get<Border>("Meter").Width-274*6048.0/7000)>.001)return 94;
+                    Choose("traffic_density","50%");
+                    if(Get<TextBlock>("Source").Text!="Estimated VRAM" || BudgetMiB()!=7000)return 95;
+                    UsePreset(2);
+                }finally{
+                    historyFolder=prevFolder;lastStamp=prevStamp;
+                    observations.Clear();observations.Add(obs);
+                    File.Delete(latest);File.Delete(archive);Directory.Delete(testDir);
+                }
+                obs.driverVersion="old";MemoryView();if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 90;
+                obs.driverVersion="test";obs.modsEnabled=false;MemoryView();if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 91;
+                obs.modsEnabled=null;obs.drawScale=obs.crowdDensity=obs.trafficDensity=null;MemoryView();
+                if(Get<TextBlock>("Source").Text!="Similar run")return 92;
+                observations.Clear();observations.AddRange(records);adapterDriver=driver;
+                UsePreset(3);
+                Choose("ray_reconstruction","on");
+                if(EstimateMiB()!=6250)return 84;
+                Choose("resolution","3840x2160");
+                if(Get<TextBlock>("Fit").Text!="Over budget" || Get<Border>("Meter").Width!=274)return 85;
+                totalMiB=0;liveMiB=-1;MemoryView();
+                if(Get<TextBlock>("Memory").Text!="Unavailable" || Get<Border>("Meter").Width!=0)return 86;
+                totalMiB=priorTotal;liveMiB=priorLive;nvidia=priorNvidia;amd=priorAmd;gpu=priorGpu;baseline=priorBase;
+                profiles[profile]=new Dictionary<string,string>(saved);
+                for(int tab=0;tab<6;tab++){SelectTab(tab);if(Get<StackPanel>("Rows").Children.Count==0)return 70+tab;}
+                Get<TextBox>("Search").Text="texture quality";
+                if(Get<StackPanel>("Rows").Children.Count!=1)return 76;
+                UsePreset(2);
+                var probe=Command(true);
+                if(probe.EnvironmentVariables["LARP_DRAW_SCALE"]!="80%" || probe.EnvironmentVariables["LARP_CROWD_DENSITY"]!="75%" || probe.Arguments.Contains("--execute"))return 77;
+                Choose("console","series-x");
+                if(!Command(true).Arguments.Contains("--console series-x"))return 78;
+                profiles[profile]=saved;custom=false;SelectTab(0);
+            }
+            var cmd=Command(false);
+            if(cmd.EnvironmentVariables["LARP_CACHE_DIR"]!=CacheFolder || Command(true).EnvironmentVariables["LARP_CACHE_DIR"]!=CacheFolder)return 28;
+            if(cmd.FileName!=BuiltIn && cmd.FileName!=modRunner)return 26;
+            if(cmd.EnvironmentVariables["LARP_SHADER_REPLACE"]!=Path.Combine(RuntimeFolder,"shader-replace"))return 27;
+            if(!cmd.Arguments.Contains("--execute") || cmd.EnvironmentVariables["LARP_NO_MODS"]!=(i==2?"1":"0") ||
+               (i==1 && cmd.EnvironmentVariables["LARP_UPSCALER_SCALE"]!="balanced"))return 60+i;
+            Get<Button>("Check").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(child==null || !checking || Get<Button>("Play").IsEnabled)return 40+i;
+            if(!child.WaitForExit(60000)||child.ExitCode!=0)return 30+i;
+            Finished();
+            if(!Get<Button>("Play").IsEnabled || Get<TextBlock>("Status").Text!="Setup check passed")return 50+i;
+            Update();
+            if(i==0){
+                Preview("preview.png");
+                var keep=profiles[profile];profiles[profile]=new Dictionary<string,string>(keep);
+                UsePreset(2);Preview("balanced-preview.png");
+                UsePreset(3);Preview("quality-preview.png");
+                profiles[profile]=keep;
+            }
+        }
+        w.Close();
+        return 0;
+    }
+    [DllImport("user32.dll")]static extern bool SetProcessDPIAware();
+    [STAThread] static int Main(string[] args){
+        bool test=args.Length==1 && (args[0]=="--test"||args[0]=="--test-setup"||args[0]=="--test-design"||args[0]=="--test-update");
+        try{
+            SetProcessDPIAware();
+            bool acquired;
+            using(var single=new Mutex(true,test?null:@"Local\MadgeLauncher",out acquired)){
+                if(!acquired && args.Length==1 && args[0]=="--relaunch"){
+                    try{acquired=single.WaitOne(12000);}catch(AbandonedMutexException){acquired=true;}
+                }
+                if(!acquired){if(!test)MessageBox.Show("Madge Launcher is already open.",Title);return 2;}
+                var app=new Application();
+                InitializeRuntime(app,test);
+                var launcher=new Launcher(test);
+                if(test && args[0]=="--test-update")return launcher.TestUpdates();
+                if(test && args[0]=="--test-design")return launcher.TestDesign();
+                if(test)return launcher.Test(args[0]=="--test-setup");
+                return app.Run(launcher.w);
+            }
+        }catch(Exception e){
+            if(test)File.WriteAllText(Full("launcher-test-error.txt"),e.ToString());
+            else MessageBox.Show(e.Message,Title);
+            return 1;
+        }
+    }
+}
