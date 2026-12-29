@@ -6,34 +6,9 @@ A Windows x64 launcher based on VODKA Continued. The ZIP includes the runtime. Y
 
 ## Tested performance
 
-**GeForce RTX 4060 8 GB** · NVIDIA 621.47 · Core i7-13700 · 32 GB RAM · Windows 11 Pro
+**GeForce RTX 4060 8 GB** · Core i7-13700 · 32 GB RAM · Windows 11 Pro
 
-### 4K output with ray tracing
-
-The RTX 4060 is the only card measured so far. At **2560 × 1440 → 3840 × 2160** with Quality upscaling, it averaged about **16 rendered FPS** in an outdoor roadside scene. A 30 FPS target allows 33.3 ms per frame. Here the GPU was busy for almost the entire 60 ms frame.
-
-| Madge 1.6.2 · Series X | Rendered FPS | Mean frame | Frames / seconds | Session peak VRAM |
-| --- | ---: | ---: | ---: | ---: |
-| DLSS Quality | 16.52 | 60.53 ms | 1,022 / 61.86 | 6.38 GiB |
-| FSR Quality | 16.05 | 62.32 ms | 990 / 61.70 | 6.60 GiB |
-
-Both runs used hardware ray tracing, full textures, 100% draw distance, pedestrians and traffic, with frame generation and runtime mods off. The output was a 4K window on a 1080p desktop. Each average divides total frames by elapsed time across [12 consecutive gameplay intervals](docs/benchmarks/4060-4k-1.6.2.csv) after warm-up. Neither run triggered a VRAM pressure warning.
-
-Traffic varied and a background build ran during the FSR test. Both runs logged failed terrain or prop reads, which may affect detail and frame time. These single-PC results cannot establish an upscaler winner or a visual fidelity score.
-
-### Run the 4K test
-
-1. In **Advanced**, choose **Test DLSS** on a supported RTX card or **Test FSR**. The test uses your main executable and leaves the launcher profile unchanged.
-2. Load a save and follow the same route on each run. Keep playing without pausing. The window title shows **30 seconds of warm-up** followed by **60 seconds of capture**. The timer checks the render and output sizes, upscaler, frame generation and successful ray tracing builds. Low draw counts help filter out menus but cannot identify every scene.
-3. Close the game after **4K capture complete**. Compare rendered FPS, 1% low, frame times and peak local GPU memory in the `Benchmarks` folder. The 1% low is 1,000 divided by the average time in milliseconds of the slowest 1% of frames. Reports stay on your PC.
-
-**Shader preparation** in Advanced controls startup work. A 1.6.2 test of selective replay queued 1,805 of 83,539 known pipelines in 0.76 s. Full replay queued all 83,539 in 3.83 s. These times cover queue preparation only.
-
-The 4K test uses **Previously used**, which also preloads a limited set of shaders that caused long first-use pauses. A development capture recorded a 1.85 s frame, including a 1.79 s wait for one new pipeline. The runtime now tries to prepare that combination before play when memory permits. It still waits for missing shaders, so repeat the route before comparing warm-cache runs. Check the report for asset read warnings before judging image quality.
-
-### Earlier 1080p overlay reading
-
-In an outdoor roadside scene, the game rendered **33 FPS** and displayed **66 FPS** with DLSS 2× frame generation. The extra frames smooth out motion while the game still renders a new frame about every 30 ms.
+The RTX 4060 is the only GPU tested here. In an outdoor roadside scene, the game rendered **33 FPS** and displayed **66 FPS** with DLSS 2× frame generation. The extra frames smooth out motion while the game still renders a new frame about every 30 ms.
 
 | Gameplay capture | Reading |
 | --- | --- |

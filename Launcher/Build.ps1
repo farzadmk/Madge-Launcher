@@ -31,6 +31,6 @@ try {
     $out = [System.IO.File]::Create("$PSScriptRoot\Madge.ico")
     try { $icon.Save($out) } finally { $out.Dispose(); $icon.Dispose(); $bitmap.Dispose() }
     $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:..\$OutputName" /win32icon:Madge.ico /resource:Window.xaml,Window.xaml "/lib:$fx\WPF" /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll Launcher.cs Studio.cs Artwork.cs Customize.cs Updates.cs /r:System.Net.Http.dll /r:System.Drawing.dll Memory.cs Calibration.cs Reference.cs Cache.cs Runtime.cs /r:System.IO.Compression.dll "/resource:$RuntimeBundle,Runtime.zip" /resource:vram-model.json,vram-model.json /r:System.Web.Extensions.dll /nowarn:0649 /r:System.Windows.Forms.dll
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:..\$OutputName" /win32icon:Madge.ico /resource:Window.xaml,Window.xaml "/lib:$fx\WPF" /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll Launcher.cs Studio.cs Artwork.cs Customize.cs Updates.cs /r:System.Net.Http.dll /r:System.Drawing.dll Memory.cs Calibration.cs Cache.cs Runtime.cs /r:System.IO.Compression.dll "/resource:$RuntimeBundle,Runtime.zip" /resource:vram-model.json,vram-model.json /r:System.Web.Extensions.dll /nowarn:0649 /r:System.Windows.Forms.dll
     if ($LASTEXITCODE -ne 0) {throw 'Launcher build failed'}
 } finally { Pop-Location }

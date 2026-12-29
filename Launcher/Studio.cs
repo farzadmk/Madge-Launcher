@@ -33,7 +33,6 @@ partial class Launcher {
         "3|traffic_density|Traffic density|TRAFFIC_DENSITY|0%|10%|25%|40%|50%|65%|75%|85%|100%|125%|150%",
         "3|first_person|First person|FIRST_PERSON|off|on|vehicles",
         "3|dark_edges|Dark edges|DARK_EDGES|off|on",
-        "5|shader_preload|Shader preparation||previously used|full",
         "5|reflex|NVIDIA Reflex|REFLEX|off|on|boost",
         "5|frame_pacing|Smooth frame pacing|FRAME_PACING|off|on",
         "5|texture_sharpness|Texture sharpness|SECONDARY_MIP_BIAS|sharp|soft|off",
@@ -103,16 +102,6 @@ partial class Launcher {
     void ApplyProfile(ProcessStartInfo cmd){
         foreach(var spec in Options)if(spec[3]!="" && Overrides.ContainsKey(spec[1]))
             cmd.EnvironmentVariables["LARP_"+spec[3]]=Overrides[spec[1]];
-        if(Overrides.ContainsKey("shader_preload"))
-            ShaderPreparation(cmd,Overrides["shader_preload"]=="previously used");
-    }
-    static void ShaderPreparation(ProcessStartInfo cmd,bool selective){
-        var env=cmd.EnvironmentVariables;
-        env["LARP_LAZY_PIPELINES"]=selective?"1":"0";
-        env["LARP_LAZY_DRAWN_REPLAY"]=selective?"1":"0";
-        if(selective)env["LARP_CUT_PSO_PRELOAD"]="1";
-        // On first use, wait for a missing world shader instead of skipping its draw.
-        if(selective)env["LARP_WAIT_PIPELINES"]="1";
     }
     void SetMode(int n){
         if(child!=null)return;
@@ -222,7 +211,6 @@ partial class Launcher {
             }
             foreach(var spec in Options.Where(s=>s[2].IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0 && (!changedOnly||Overrides.ContainsKey(s[1]))))Row(rows,spec);
             if(!changedOnly && "shader cache folder location storage pipelines".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)CacheRow(rows);
-            if(!changedOnly && "4k benchmark reference performance test".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)BenchmarkRow(rows);
             if(rows.Children.Count==0)Info(rows,"No matching settings","Try a different search or select a tab above.");
         }else if(section==2){
             Info(rows,"Meditation • Madge with TrueKeys","After sitting down, use WASD for the left circle. Hold U and move the mouse to position the right circle. Release U to recenter it.");
@@ -242,15 +230,8 @@ partial class Launcher {
             var profileNote=Label("Profile "+(profile+1)+" is saved locally and applied at launch.",14,Dim);
             profileNote.ToolTip="Reset a section to use the game’s saved values. Performance mode overrides scaling with Balanced.";rows.Children.Add(profileNote);
         }else{
-            if(section==5)BenchmarkRow(rows);
             foreach(var spec in Options.Where(s=>s[0]==section.ToString())){
                 Row(rows,spec);
-                if(spec[1]=="shader_preload"){
-                    var hint=Label("Previously used shortens the startup queue. New areas may pause while shaders compile.",13,Dim);
-                    hint.TextWrapping=TextWrapping.Wrap;
-                    hint.Margin=new Thickness(0,0,0,10);
-                    rows.Children.Add(hint);
-                }
                 if(spec[1]=="console"){var sub=Label("IMAGE QUALITY",11,Dim);sub.FontWeight=FontWeights.Bold;sub.Height=34;sub.Padding=new Thickness(0,10,0,0);rows.Children.Add(sub);}
             }
         }

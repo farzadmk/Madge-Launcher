@@ -1847,12 +1847,6 @@ fn cut_pair(a: (&str, &str), b: (&str, &str)) -> bool {
         _ => return false,
     };
     matches!((first, pixel),
-        // First-use waits of 1788, 693, 621 and 361 ms in a 1440p -> 4K run.
-        // Keep these inside the existing memory gate and shared cut budget.
-        (("mesh", "2f1ee626aa9309a9"), "accdc6ffa5130fa5") |
-        (("mesh", "154814a25693733e"), "7bfe0aba2e325112") |
-        (("mesh", "04b9be3756e8f41c"), "1af4a50c7fb40c97") |
-        (("mesh", "1ac06b126e55082b"), "d91190df1426cc9c") |
         // Three open-world first-use stalls (625-1286 ms). Ten recorded
         // state combinations. Use the exact pair, never all materials of a mesh.
         (("mesh", "d04087a4bd8de86b"), "31d101adb46262b6") |
@@ -5391,26 +5385,6 @@ mod tests {
         assert!(!matches(&[("mesh", vertex.1), pixel]));
         assert!(!matches(&[vertex, ("pixel", "84115dd138edbac6")]));
         assert!(!matches(&[vertex, pixel, mesh]));
-    }
-
-    #[test]
-    fn slow_world_pairs_are_exact_and_keep_the_shadow_reserve() {
-        let pairs = [
-            ("2f1ee626aa9309a9", "accdc6ffa5130fa5"),
-            ("154814a25693733e", "7bfe0aba2e325112"),
-            ("04b9be3756e8f41c", "1af4a50c7fb40c97"),
-            ("1ac06b126e55082b", "d91190df1426cc9c"),
-        ];
-        for (mesh, pixel) in pairs {
-            let a = ("mesh", mesh);
-            let b = ("pixel", pixel);
-            assert_eq!(cut_limit([a, b].into_iter(), || false), CUT_LIMIT - 8);
-            assert!(cut_pair(b, a));
-            assert!(!cut_pair(("vertex", mesh), b));
-            for (other, material) in pairs {
-                assert_eq!(cut_pair(a, ("pixel", material)), mesh == other);
-            }
-        }
     }
 
     #[test]
