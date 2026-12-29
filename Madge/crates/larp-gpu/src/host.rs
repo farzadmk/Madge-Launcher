@@ -25,6 +25,7 @@ use crate::heapfeed::heap_scatter_enabled as heap_scatter_on;
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod reference;
 mod ending;
 mod hitch_detail;
 mod sweepfree;
@@ -23070,6 +23071,8 @@ impl crate::device::Device {
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
+    reference: Option<Box<reference::Capture>>,
+    reference_done: bool,
     since: std::time::Instant,
     frames: u32,
     #[cfg(feature = "diagnostics")]
@@ -23103,6 +23106,8 @@ impl Meter {
     fn new() -> Self {
         let now = std::time::Instant::now();
         Meter {
+            reference: reference::Capture::requested(),
+            reference_done: false,
             since: now,
             frames: 0,
             #[cfg(feature = "diagnostics")]
@@ -23186,6 +23191,12 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            if let Some(capture) = self.reference.as_mut()
+                && capture.frame(dt_us, frame_draws)
+            {
+                self.reference = None;
+                self.reference_done = true;
+            }
             self.adaptive_wait_us += h_us[HITCH_ADAPTIVE_WAIT];
             crate::reflex::frame_load(crate::reflex::Load {
                 gpu_wait_us: h_us[HITCH_GPU_WAIT],
@@ -23637,7 +23648,13 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | Madge {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = if let Some(run) = &self.reference {
+            format!(" | {} | {fps:.0} fps", run.progress())
+        } else if self.reference_done {
+            format!(" | 4K capture complete | {fps:.0} fps")
+        } else {
+            format!(" | Madge {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame")
+        };
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

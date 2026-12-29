@@ -7,7 +7,7 @@ try {
  $release=New-Item -ItemType Directory -Force -Path "$root\Share"
  $zip="$release\Madge-Launcher-Windows-x64.zip"
  $sources="$release\Madge-Source.zip"
- $src=@("Launcher.cs","Studio.cs","Memory.cs","Calibration.cs","Cache.cs","Runtime.cs","MakeRuntime.ps1","dependencies.sha256","Artwork.cs","Customize.cs","Updates.cs","vram-model.json","Window.xaml","Build.ps1")
+ $src=@("Launcher.cs","Studio.cs","Memory.cs","Calibration.cs","Reference.cs","Cache.cs","Runtime.cs","MakeRuntime.ps1","dependencies.sha256","Artwork.cs","Customize.cs","Updates.cs","vram-model.json","Window.xaml","Build.ps1")
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  function Add-MadgeEntry($Archive,[string]$Source,[string]$Entry) {
    $file=Get-Item -LiteralPath $Source -Force
