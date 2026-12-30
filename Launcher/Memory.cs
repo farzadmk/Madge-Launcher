@@ -134,7 +134,7 @@ partial class Launcher {
         Get<Border>("VramCard").ToolTip=run==null?
             "The graphics model estimates rendering costs. Play with this setup to measure the effect of distance and population."+
             (observations.Exists(SameCard)?"\nBudget uses the last recorded Windows allowance on this GPU and driver.":"\nBudget reserves part of GPU memory for Windows."):
-            (legacy?"This older run matches your graphics settings but did not record distance, population or mod mode.":"Latest run matching the GPU, driver, rendering settings, distance, population and mod mode.")+
+            (legacy?"This older run did not record every graphics or mod setting. Play again for a matching measurement.":"Latest run matching the GPU, driver, rendering settings, distance, population and mod mode.")+
             String.Format("\n{0:N0} samples in {1} windows. Budget is the median Windows allowance. Scenes and installed mods can change the next run.",run.totalSamples,run.windows);
         Get<TextBlock>("Device").Text=totalMiB>0?gpu+"   •   "+(totalMiB/1024.0).ToString("F1")+" GB":gpu=="your GPU"?"GPU memory estimate":gpu;
         Get<TextBlock>("Memory").Text=liveMiB<0?"Unavailable":String.Format("{0:F1} of {1:F1} GB",liveMiB/1024.0,totalMiB/1024.0);

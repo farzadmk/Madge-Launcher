@@ -1783,9 +1783,15 @@ fn until_made(p: &Pending, left: Duration) {
     }
 }
 
+// History scans touch every listed graphics state. Avoid building two
+// temporary Strings per lookup. Only materialize a key for a real variant.
+fn quad_digest(key: &str) -> blake3::Hash {
+    blake3::Hasher::new().update(key.as_bytes()).update(b" quad mask").finalize()
+}
+
 /// The key of the quad mask variant of the pipeline with `key`.
 fn quad_key(key: &str) -> String {
-    blake3::hash(format!("{key} quad mask").as_bytes()).to_hex()[..32].to_owned()
+    quad_digest(key).to_hex()[..32].to_owned()
 }
 
 /// Title pipelines by key: the title's creation of one the list named
@@ -1960,19 +1966,24 @@ fn predictions() -> Predictions {
 // working set and never manufacture quad history from a prediction.
 const CUT_LIMIT: usize = 64;
 const SIBLING_LIMIT: usize = 128;
-// Exact graphics states with first-use waits >= 500 ms in local 1440p -> 4K
-// traces. A key covers the ordered shader stages AND graphics state. Keep
+// Exact graphics states with first-use waits >= 500 ms or recurring stalls
+// across multiple 1440p -> 4K runs. A key covers all stages and state. Keep
 // sorted. The same material can have many cheap states we shouldn't keep.
 const SLOW_STATES: &[&str] = &[
     "028ab13d1892c083495ceeac5aacdca6", // 1788 ms
     "10199eec0965590cb71d34fc058c4b13", // 557 ms
     "1099b3360697bf75103842fb0b77867d", // 569 ms
+    "11a888676429dad9e770512567d265bd", // 381, 54, 95 ms
     "161f3d88686660bfa54222426e67f9a3", // 689 ms
+    "1a0b05c5d6bca819db5e177aaa1fb5e9", // 494, 69 ms
     "1d6f0236acbd13eb5b5382b41baf35c6", // 786 ms
     "23208ba8430de19ee6d47dfa5037a01b", // 693 ms
+    "2f26e858b35ae4858bffd6de78336800", // 132, 110 ms
+    "339b0d7c39ac6b2218b08dcff614272d", // 791 ms
     "3b1ced4e81c9de2afbab25dbc892416f", // 581 ms
     "3ca7a764c2789643866fff223e5fddb2", // 519 ms
     "4e7c23423759549183fa5a83d3e1c1f2", // 561 ms
+    "5c1f1b56f8c00ae29ebc8d339a406989", // 122, 334 ms
     "67100f46fae74baea335f028997f6c9c", // 891 ms
     "6a213cfbd3ae2e6e8d4bb5483f5ccf8b", // 706 ms
     "6d07d7b60e483e970e58e35a6668cc41", // 770 ms
@@ -2096,7 +2107,16 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     });
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
-    if !p.computes() && prior_draws().contains(p.key()) {
+    // Live creation may win the race with listed replay, or the entry may
+    // have no stored container. Honor the same mask-only histories here.
+    let (drawn, variant) = if p.computes() {
+        (false, false)
+    } else if lazy {
+        drawn_history(p.key(), prior_draws(), prior_quads())
+    } else {
+        (prior_draws().contains(p.key()), false)
+    };
+    if drawn {
         p.mark_preload_drawn();
     } else if plan.cuts {
         mark_prediction(&p, lazy, Some(cut_budget()), false);
@@ -2104,7 +2124,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     if preload_on_creation(lazy, p.computes(), p.preload_tier()) {
         queue(&p);
     }
-    if lazy && !p.computes() && prior_quads().contains(p.key()) {
+    if variant {
         let q = shared(Pending::quad_of(&p));
         q.mark_preload_drawn();
         queue(&q);
@@ -2127,7 +2147,8 @@ fn listed_quad_key<'a>(recorded: &[(&str, String)], p: &'a Pending) -> Cow<'a, s
 /// A quad draw also uses the base pipeline. Older histories may contain
 /// just the base in quad-pipelines.txt or just the variant's drawn key.
 fn drawn_history(key: &str, drawn: &HashSet<String>, quads: &HashSet<String>) -> (bool, bool) {
-    let variant = quads.contains(key) || drawn.contains(&quad_key(key));
+    let variant = quads.contains(key)
+        || (!drawn.is_empty() && drawn.contains(&quad_digest(key).to_hex()[..32]));
     (variant || drawn.contains(key), variant)
 }
 
@@ -2356,6 +2377,7 @@ pub(super) fn startup_active() -> bool {
 
 fn end_startup() {
     set_worker_phase(&HOLD, false);
+    crate::startup_pack::finish();
     crate::host::splash::ready();
     if let Some(observer) = super::PSO_OBSERVER.get() {
         (observer.drained)();
@@ -5735,6 +5757,16 @@ mod tests {
         assert_eq!(live.preload_tier(), TIER_DRAWN);
         let variant = shared(Pending::quad_of(&prior));
         assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
+    }
+
+    #[test]
+    fn mask_keys_remain_compatible_with_existing_history_files() {
+        for key in ["", "legacy", SLOW_STATES[0], "5c1f1b56f8c00ae29ebc8d339a406989"] {
+            let old = blake3::hash(format!("{key} quad mask").as_bytes()).to_hex();
+            assert_eq!(quad_key(key), &old[..32]);
+            let masks = HashSet::from([old[..32].to_owned()]);
+            assert_eq!(drawn_history(key, &masks, &HashSet::new()), (true, true));
+        }
     }
 
     #[test]

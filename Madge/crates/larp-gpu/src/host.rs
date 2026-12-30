@@ -3326,6 +3326,7 @@ fn card_clock_enabled() -> bool {
     static FORCE: OnceLock<bool> = OnceLock::new();
     // The automatic advisor also consumes GPU busy samples without F9 open.
     cfg!(feature = "diagnostics")
+        || crate::dlss::tune::enabled()
         || *FORCE.get_or_init(|| {
             crate::pipeline::evidence::session().is_some()
                 || std::env::var("LARP_CARD_CLOCK").is_ok_and(|v| v.trim() == "1")
@@ -23440,6 +23441,7 @@ impl Meter {
         let gpu_percent = card_clock_line(frames, ms);
         evidence_sample(interval_frames, interval_draws, dropped_count, indirect_count, gpu_percent);
         crate::overlay::perf::second(gpu_percent, copy_mb);
+        crate::dlss::tune::sample(fps, gpu_percent, draws, elapsed.as_secs_f64());
         crate::hostmem::second();
         crate::heaps::second();
         crate::heapfeed::line(frames);
@@ -28843,7 +28845,11 @@ mod removal_report_tests {
         list.bump_indirect_epoch();
         let epoch = list.indirect_epoch();
         list.compute_run.store(3, Ordering::Relaxed);
-        list.deferred().budget_zeroed = true;
+        // A charged budget without a card allocation is shared, so the
+        // next recording cannot reuse the list. Exercise the real GPU path.
+        list.budget_with_notes(false).expect("allocate the indirect budget");
+        assert!(list.deferred().budget_zeroed);
+        assert!(!list.shares_budget());
         // Not left open by a title close: nothing to take.
         assert!(!list.tail_open() && !list.claim_tail());
         // The recording ends and another follows: still open.

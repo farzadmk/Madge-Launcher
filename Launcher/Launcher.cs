@@ -16,7 +16,7 @@ using System.Collections.Generic;
 
 [assembly: AssemblyTitle("Madge Launcher")]
 [assembly: AssemblyProduct("Madge")]
-[assembly: AssemblyVersion("1.6.3.0")]
+[assembly: AssemblyVersion("1.6.4.0")]
 
 partial class Launcher {
     const string Title="Madge Launcher";
@@ -152,8 +152,6 @@ partial class Launcher {
         baseline=lines;
         if(valid)ReadObservations(Path.Combine(Data,"7952987A"),!testing);
         else {observations.Clear();historyFolder=lastStamp="";}
-        string version=valid?FileVersionInfo.GetVersionInfo(Runner).ProductVersion:null;
-        Get<TextBlock>("Version").Text=String.IsNullOrEmpty(version)?"Launcher":"v"+version;
         if(!valid)Get<TextBlock>("Details").Text=problem;
         foreach(string item in new[]{"Mods","Saves","Keys","Check"})Get<Button>(item).IsEnabled=valid;
         Get<Button>("Play").IsEnabled=true;
@@ -179,6 +177,8 @@ partial class Launcher {
             RedirectStandardOutput=check||bench,RedirectStandardError=check||bench
         };
         var env=info.EnvironmentVariables;
+        env.Remove("MADGE_FPS_TARGET");
+        env.Remove("MADGE_TUNE_KEY");
         if(resolutionOverride!="")env["LARP_RESOLUTION"]=resolutionOverride;
         string gameFolder=String.IsNullOrEmpty(executable)?"":Path.GetDirectoryName(executable)??"";
         env["LARP_GAME_DIR"]=gameFolder;
@@ -194,6 +194,7 @@ partial class Launcher {
         else{
             ApplyProfile(info);
             if(mode==1)env["LARP_UPSCALER_SCALE"]="balanced";
+            if(!check)ApplyTuning(info);
         }
         foreach(string name in new[]{"shader-replace","dlss","fsr","streamline","xess"}){
             string dir=Path.Combine(RuntimeFolder,name);
@@ -252,6 +253,12 @@ partial class Launcher {
         Get<Grid>("Body").IsEnabled=Get<UniformGrid>("Presets").IsEnabled=Get<Button>("Mode").IsEnabled=Get<Button>("Arrow").IsEnabled=true;
         Get<Button>("Setup").IsEnabled=Get<UniformGrid>("Modes").IsEnabled=true;
         Update();
+        if(packing){
+            packing=false;
+            Status(result==0?"Shader cache packed":"Cache packing failed",result==0);
+            if(result!=0)Error("Check free disk space and play once before packing the shader cache.");
+            return;
+        }
         if(!checking)w.WindowState=WindowState.Normal;
         string location="";
         if(checking)try{
@@ -318,6 +325,7 @@ partial class Launcher {
         w.Show();
         w.UpdateLayout();
         if(!w.IsLoaded || Get<Button>("Play").ActualWidth<170)return 21;
+        if(w.FindName("Version")!=null || w.FindName("Status")==null)return 124;
         if(Fields.Length!=3 || !File.Exists(BuiltIn) || w.FindName("RuntimePath")!=null || w.FindName("PickRuntime")!=null)return 24;
         if(setup){
             if(!TestReference())return 117;
@@ -365,13 +373,21 @@ partial class Launcher {
                 var driver=adapterDriver;adapterDriver="test";
                 var obs=new Observation{schema=1,windows=8,totalSamples=7200,medianBudgetMb=7000,medianUsedMb=4800,peakUsedMb=5250,
                     gpu="RTX test",driverVersion="test",console="series-s",resolution="1920x1080",upscaler="dlss",upscalerMode="quality",
-                    textureDetail="full",frameGeneration="2x",frameGenerator="dlss",modsEnabled=true,drawScale="80%",crowdDensity="75%",trafficDensity="75%"};
+                    textureDetail="full",frameGeneration="2x",frameGenerator="dlss",modsEnabled=true,drawScale="80%",crowdDensity="75%",trafficDensity="75%",
+                    anisotropicFiltering="on",fullReflections="off",shadowSmoothing="default"};
                 observations.Add(obs);MemoryView();
                 if(!obs.Valid() || Get<TextBlock>("Source").Text!="Estimated VRAM")return 87;
                 UsePreset(2);
                 if(Command(false).EnvironmentVariables["LARP_ANISO_16"]!="on" ||
                    Command(false).EnvironmentVariables["LARP_FULL_REFLECTIONS"]!="off")return 123;
                 if(Get<TextBlock>("Source").Text!="Recorded VRAM" || Get<Border>("Meter").Width!=205.5)return 88;
+                foreach(string key in new[]{"anisotropic_filtering","full_reflections","shadow_smoothing"}){
+                    Choose(key,key=="anisotropic_filtering"?"off":"on");
+                    if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 125;
+                    if(key=="shadow_smoothing")Choose(key,"auto");
+                    UsePreset(2);
+                    if(Get<TextBlock>("Source").Text!="Recorded VRAM")return 126;
+                }
                 foreach(string key in new[]{"draw_scale","crowd_density","traffic_density"}){
                     Choose(key,"100%");
                     if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 89;
@@ -388,6 +404,7 @@ partial class Launcher {
                     var json=new System.Web.Script.Serialization.JavaScriptSerializer();
                     File.WriteAllText(latest,json.Serialize(obs));ReadObservations(testDir,true);
                     var quality=json.Deserialize<Observation>(json.Serialize(obs));
+                    quality.fullReflections="on";
                     quality.drawScale=quality.crowdDensity=quality.trafficDensity="100%";
                     quality.peakUsedMb=6048;quality.maxPressureLevel=1;
                     File.WriteAllText(latest,json.Serialize(quality));ReadObservations(testDir,true);
@@ -445,6 +462,9 @@ partial class Launcher {
                 var keep=profiles[profile];profiles[profile]=new Dictionary<string,string>(keep);
                 UsePreset(2);Preview("balanced-preview.png");
                 UsePreset(3);Preview("quality-preview.png");
+                Status("Game running",true);
+                Preview("running-preview.png");
+                Status("Ready to play",true);
                 profiles[profile]=keep;
             }
         }

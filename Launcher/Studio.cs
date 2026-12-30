@@ -26,6 +26,7 @@ partial class Launcher {
         "1|resolution|Resolution|RESOLUTION|1280x720|1600x900|1920x1080|2560x1440|3840x2160",
         "1|display_mode|Window mode|DISPLAY_MODE|windowed|borderless",
         "1|frame_rate|Frame rate cap|FRAME_RATE|30|40|60|120",
+        "1|fps_target|Next-launch FPS target||30|40|60",
         "1|frame_generator|Frame generator|FRAME_GENERATOR|dlss|fsr|xess",
         "1|frame_generation|Frame generation|FRAME_GENERATION|off|2x|3x|4x",
         "1|hdr|HDR|HDR|off|on",
@@ -108,6 +109,36 @@ partial class Launcher {
         if(Overrides.ContainsKey("shader_preload"))
             ShaderPreparation(cmd,Overrides["shader_preload"]=="previously used");
     }
+    string TuningKey(){
+        var fields=new[]{runtimeHash,gpu,adapterDriver,profile.ToString(),Modes[mode],OutputResolution()}
+            .Concat(Options.Where(s=>s[0]=="0"||s[0]=="1"||s[0]=="3"||s[0]=="5").Select(s=>s[1]+"="+Value(s[1])));
+        using(var hash=System.Security.Cryptography.SHA256.Create()){
+            var bytes=hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(String.Join("|",fields)));
+            return BitConverter.ToString(bytes,0,16).Replace("-","").ToLowerInvariant();
+        }
+    }
+    static string ReadTuning(string dir,string key){
+        try{
+            var f=new FileInfo(Path.Combine(dir,"madge-gpu-"+key+".hint"));
+            if(!f.Exists||f.Length>16)return "";
+            string value=File.ReadAllText(f.FullName);
+            if(value=="keep"||value=="quality"||value=="balanced"||value=="performance")return value;
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return "";
+    }
+    string TunedMode(){
+        if(!Overrides.ContainsKey("fps_target")||Value("upscaler")=="off")return "";
+        return ReadTuning(CacheFolder,TuningKey());
+    }
+    void ApplyTuning(ProcessStartInfo cmd){
+        if(!Overrides.ContainsKey("fps_target")||Value("upscaler")=="off")return;
+        var env=cmd.EnvironmentVariables;
+        string key=TuningKey(),hint=ReadTuning(CacheFolder,key);
+        if(hint==""){
+            env["MADGE_FPS_TARGET"]=Overrides["fps_target"];
+            env["MADGE_TUNE_KEY"]=key;
+        }else if(hint!="keep")env["LARP_UPSCALER_SCALE"]=hint;
+    }
     static void ShaderPreparation(ProcessStartInfo cmd,bool selective){
         var env=cmd.EnvironmentVariables;
         env["LARP_LAZY_PIPELINES"]=selective?"1":"0";
@@ -152,6 +183,7 @@ partial class Launcher {
         if(key=="anisotropic_filtering")line.ToolTip="Sharpens roads and walls at shallow angles. Changing this can recompile some shaders.";
         if(key=="full_reflections")line.ToolTip="Forces full detail on ray-traced reflections. Turn off to use the console preset and reduce GPU work.";
         if(key=="frame_pacing")line.ToolTip="Evens out frames below the cap. This may add some input delay.";
+        if(key=="fps_target")line.ToolTip="Measure 24 seconds of gameplay. If the GPU stays overloaded, lower the internal resolution next launch. Stops at Performance. Turn off to restore your saved mode.";
         line.Children.Add(Label((Overrides.ContainsKey(key)?"•  ":"")+spec[2],15,Overrides.ContainsKey(key)?Accent:White));
         if(key=="console"){
             var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,0,0)};
@@ -174,10 +206,11 @@ partial class Launcher {
             b.Content=track;b.ToolTip=v=="auto"?"Use game default. Click to enable.":Format(v);line.Children.Add(b);
         }else{
             var choices=new[]{"auto"}.Concat(spec.Skip(4)).ToArray();
+            Func<string,string> caption=x=>key=="fps_target"?(x=="auto"?"Off":x+" FPS"):Format(x);
             int idx=Math.Max(0,Array.IndexOf(choices,v));
             var group=new Grid{Width=226,Height=36};
             var bkg=new Border{CornerRadius=new CornerRadius(8),Background=Dark,Child=group,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center};
-            var center=Btn(Format(v),()=>Menu((Button)group.Children[0],choices.Select(Format).ToArray(),i=>Choose(key,choices[i]),idx));
+            var center=Btn(caption(v),()=>Menu((Button)group.Children[0],choices.Select(caption).ToArray(),i=>Choose(key,choices[i]),idx));
             center.Margin=new Thickness(27,0,27,0);center.Padding=new Thickness(0,0,0,4);group.Children.Add(center);
             foreach(int d in new[]{-1,1}){
                 int step=d;
@@ -210,7 +243,9 @@ partial class Launcher {
         Get<Button>("Changes").Content=(changedOnly?"Show all":"Show changed")+"  ("+Overrides.Count+")";
         Get<Button>("Mode").Content=Modes[mode]+"   ⌄";
         Get<Button>("Profile").Content="Profile "+(profile+1)+"     ⌄";
-        string desc=PresetNames[chosen]+", "+Format(Value("console"))+", "+Format(Value("upscaler"))+" "+Format(Value("upscaler_mode"))+", "+Format(Value("resolution"));
+        var hint=TunedMode();
+        string desc=PresetNames[chosen]+", "+Format(Value("console"))+", "+Format(Value("upscaler"))+" "+Format(hint==""||hint=="keep"?Value("upscaler_mode"):hint)+", "+Format(Value("resolution"));
+        if(Overrides.ContainsKey("fps_target"))desc+=Value("upscaler")=="off"?", tuning unavailable":hint==""?", measuring on next play":", target "+Overrides["fps_target"]+" FPS";
         if(Validate(paths,mode!=2)==null)Get<TextBlock>("Details").Text=desc;
     }
     void Studio(){
@@ -228,7 +263,7 @@ partial class Launcher {
                 var open=Btn("Customize appearance",()=>SelectTab(6));open.Background=Dark;open.Height=38;rows.Children.Add(open);
             }
             foreach(var spec in Options.Where(s=>s[2].IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0 && (!changedOnly||Overrides.ContainsKey(s[1]))))Row(rows,spec);
-            if(!changedOnly && "shader cache folder location storage pipelines".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)CacheRow(rows);
+            if(!changedOnly && "pack cache shader cache folder location storage pipelines".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)CacheRow(rows);
             if(!changedOnly && "4k benchmark reference performance test".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)BenchmarkRow(rows);
             if(rows.Children.Count==0)Info(rows,"No matching settings","Try a different search or select a tab above.");
         }else if(section==2){

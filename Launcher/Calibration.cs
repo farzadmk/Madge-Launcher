@@ -13,7 +13,8 @@ partial class Launcher {
         public string gpu,driverVersion,console,resolution,upscaler,upscalerMode,textureDetail,
             scalingMode,frameGenerator,frameGeneration,rayReconstruction,frameWarp,
             neuralRendering,neuralRenderingScale,neuralRenderingPasses,bvhQuality,
-            vehicleMaxTextureQuality,rrPreset,dlssPreset,dlssInt8,drawScale,crowdDensity,trafficDensity;
+            vehicleMaxTextureQuality,rrPreset,dlssPreset,dlssInt8,drawScale,crowdDensity,trafficDensity,
+            anisotropicFiltering,fullReflections,shadowSmoothing;
         public bool? modsEnabled;
         public bool Valid(){
             if(schema!=1 || windows<3 || totalSamples<windows || overTargetSamples<0 || overTargetSamples>totalSamples ||
@@ -28,7 +29,8 @@ partial class Launcher {
             return String.Join("|",new[]{gpu,driverVersion,console,resolution,upscaler,upscalerMode,textureDetail,
                 scalingMode,frameGenerator,frameGeneration,rayReconstruction,frameWarp,neuralRendering,neuralRenderingScale,
                 neuralRenderingPasses,bvhQuality,vehicleMaxTextureQuality,rrPreset,dlssPreset,dlssInt8,
-                drawScale,crowdDensity,trafficDensity,modsEnabled.ToString(),cardBudget.ToString(),streamBudget.ToString(),keptMipsMb.ToString()});
+                drawScale,crowdDensity,trafficDensity,modsEnabled.ToString(),cardBudget.ToString(),streamBudget.ToString(),keptMipsMb.ToString(),
+                anisotropicFiltering,fullReflections,shadowSmoothing});
         }
     }
     readonly List<Observation> observations=new List<Observation>();
@@ -90,6 +92,7 @@ partial class Launcher {
             || (nvidia && version.EndsWith("(NVIDIA "+adapterDriver+")",StringComparison.Ordinal));
     }
     bool SameGraphics(Observation o){
+        if(Overrides.ContainsKey("fps_target"))return false;
         if(!SameCard(o) || o.console!=Value("console") || o.resolution!=OutputResolution() ||
             o.cardBudget!=0 || o.streamBudget!=0 || o.keptMipsMb!=0)return false;
         if(o.modsEnabled.HasValue && o.modsEnabled.Value!=(mode!=2))return false;
@@ -101,6 +104,9 @@ partial class Launcher {
         return Normal(o.upscaler)==Normal(Value("upscaler")) &&
             Normal(o.upscalerMode)==Normal(Value("upscaler_mode")) &&
             Normal(o.textureDetail)==Normal(Value("texture_detail")) &&
+            Normal(o.anisotropicFiltering)==Normal(Value("anisotropic_filtering")) &&
+            Normal(o.fullReflections)==Normal(Value("full_reflections")) &&
+            Normal(o.shadowSmoothing)==Normal(Value("shadow_smoothing")) &&
             Normal(o.frameGenerator)==Normal(Value("frame_generator")) &&
             Normal(o.frameGeneration)==Normal(Value("frame_generation")) &&
             Normal(o.scalingMode)==Normal(Value("scaling_mode")) &&
@@ -123,6 +129,11 @@ partial class Launcher {
             if(obs.modsEnabled.HasValue && !String.IsNullOrEmpty(obs.drawScale) && !String.IsNullOrEmpty(obs.crowdDensity) &&
                !String.IsNullOrEmpty(obs.trafficDensity) && Normal(obs.drawScale)==Normal(Value("draw_scale")) &&
                Normal(obs.crowdDensity)==Normal(Value("crowd_density")) && Normal(obs.trafficDensity)==Normal(Value("traffic_density"))){
+                if(String.IsNullOrEmpty(obs.anisotropicFiltering) || String.IsNullOrEmpty(obs.fullReflections) ||
+                   String.IsNullOrEmpty(obs.shadowSmoothing)){
+                    if(partial==null)partial=obs;
+                    continue;
+                }
                 legacy=false;return obs;
             }
         }

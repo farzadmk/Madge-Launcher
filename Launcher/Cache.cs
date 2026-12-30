@@ -2,11 +2,36 @@ using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 partial class Launcher {
     // All profiles and launch modes share this cache. A blank choice follows
     // the installation, while a user-selected drive stays fixed across moves.
     string cacheOverride="";
+    bool packing;
+    void PackCache(){
+        if(child!=null || Running()){Error("Close the game before packing shaders.");return;}
+        var root=CacheFolder;
+        if(!Directory.Exists(Path.Combine(root,"shaders")) && !Directory.Exists(Path.Combine(root,"pipelines","blobs"))){
+            Error("Play once to create the shader cache first.");return;
+        }
+        if(MessageBox.Show(w,"Speed up repeated loads on hard drives by grouping cached shaders and pipelines into two files. This uses up to 1.25 GiB of extra disk space. The original files stay in place.\n\n"+root,Title,MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK)return;
+        try{
+            CheckCache(root);
+            if(!File.Exists(BuiltIn) || Digest(BuiltIn)!=runtimeHash)throw new IOException("Restart Madge to restore the runtime.");
+            var start=new System.Diagnostics.ProcessStartInfo(BuiltIn,"pack-cache \""+root+"\""){
+                WorkingDirectory=RuntimeFolder,UseShellExecute=false,CreateNoWindow=true
+            };
+            child=System.Diagnostics.Process.Start(start);
+        }catch(Exception e){Error(e.Message);return;}
+        packing=true;
+        Get<Button>("UpdateButton").IsEnabled=Get<Button>("Check").IsEnabled=Get<Button>("Play").IsEnabled=false;
+        Get<Button>("Setup").IsEnabled=Get<UniformGrid>("Modes").IsEnabled=Get<Grid>("Body").IsEnabled=false;
+        Get<UniformGrid>("Presets").IsEnabled=Get<Button>("Mode").IsEnabled=Get<Button>("Arrow").IsEnabled=false;
+        Get<TextBlock>("PlayLabel").Text="Packing…";
+        Status("Packing shader cache…",true);
+        poll.Start();
+    }
     string DefaultCache {get{return Path.Combine(Root,"cache");}}
     string CacheFolder {get{return cacheOverride==""?DefaultCache:CacheLocation(cacheOverride);}}
     static string CacheLocation(string raw){
@@ -39,9 +64,13 @@ partial class Launcher {
         var change=Btn("Change…",()=>EditCache(true));
         change.Background=Mint;change.Foreground=Ink;change.Height=35;change.Width=98;
         DockPanel.SetDock(change,Dock.Right);layout.Children.Add(change);
+        var pack=Btn("Pack cache",PackCache);
+        pack.Height=35;pack.Width=112;pack.Margin=new Thickness(0,0,8,0);
+        pack.ToolTip="Group existing shaders for faster loading from a hard drive. Repack after changing graphics drivers or settings.";
+        DockPanel.SetDock(pack,Dock.Right);layout.Children.Add(pack);
         var title=Label("Shader cache folder",16,White);
         var path=Label(cacheOverride==""?DefaultCache:cacheOverride,13,Dim);
-        path.ToolTip=path.Text;path.Margin=new Thickness(0,4,0,0);
+        path.ToolTip=path.Text;path.Margin=new Thickness(0,4,0,0);path.TextTrimming=TextTrimming.CharacterEllipsis;
         var labels=new StackPanel{Margin=new Thickness(0,0,12,0)};
         labels.Children.Add(title);labels.Children.Add(path);layout.Children.Add(labels);
         box.Child=layout;rows.Children.Add(box);

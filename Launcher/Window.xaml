@@ -181,8 +181,7 @@
   <Border Name="Footer" Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#253248" Background="#EC101824">
    <Grid Margin="25,0,28,0">
     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
-     <StackPanel Orientation="Horizontal"><Ellipse Name="Led" Width="8" Height="8" Margin="0,1,8,0"/><TextBlock Name="Status" FontSize="15" FontWeight="Bold"/>
-      <TextBlock Name="Version" Foreground="#899DB6" Margin="10,2,0,0" FontSize="12"/></StackPanel>
+     <StackPanel Orientation="Horizontal"><Ellipse Name="Led" Width="8" Height="8" Margin="0,1,8,0"/><TextBlock Name="Status" FontSize="15" FontWeight="Bold"/></StackPanel>
      <TextBlock Name="Details" Foreground="#9BB0CA" FontSize="13" MaxWidth="520" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
     </StackPanel>
     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">

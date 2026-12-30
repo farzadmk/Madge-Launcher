@@ -1,4 +1,8 @@
-MADGE LAUNCHER 1.6.3   /   Windows x64
+MADGE LAUNCHER 1.6.4   /   FPS targets and shader cache packing   /   Windows x64
+
+Display → Next-launch FPS target is off by default. Choose 30, 40 or 60 real FPS and use DLSS, FSR or XeSS. Play for at least 24 seconds in the world. If the GPU stays overloaded, Madge selects a lower internal resolution on your next launch. Check the footer for the mode. Performance is the lowest automatic choice. The target is a goal and the frame cap takes priority. Switching the target off restores the saved mode. The fixed 4K test always disables tuning.
+
+After playing once, open Launcher and choose Pack cache to group shaders and pipelines used on your last startup for a hard drive. Packing is optional and can use up to 1.25 GiB of extra disk space. Repack after changing drivers, builds or graphics profiles. The first run may compile new shaders. Removing the madge-startup.pack files with the game closed leaves the original cache intact.
 
 Extract the ZIP to a writable folder and open Madge Launcher.exe. Use a PC with .NET Framework 4.8, WPF and an x86-64-v3 compatible processor. Madge unpacks its built-in runtime, shaders and graphics libraries into Runtime\1.4 on first launch. Allow about 350 MiB of free space for this step, plus space for the game cache. No separate runtime selection, admin access or download is required. Madge verifies these files on startup and restores missing or damaged components.
 

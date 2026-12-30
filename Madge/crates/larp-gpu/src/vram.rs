@@ -77,6 +77,12 @@ pub(crate) struct Settings {
     pub frame_generation: String,
     pub frame_generator: String,
     pub texture_detail: String,
+    #[serde(default)]
+    pub anisotropic_filtering: String,
+    #[serde(default)]
+    pub full_reflections: String,
+    #[serde(default)]
+    pub shadow_smoothing: String,
     // Missing in older observations. An absent value must never compare
     // equal to an explicitly selected population or distance setting.
     #[serde(default)]
@@ -126,6 +132,9 @@ impl Settings {
             frame_generation: get("frame_generation"),
             frame_generator: get("frame_generator"),
             texture_detail: get("texture_detail"),
+            anisotropic_filtering: get("anisotropic_filtering"),
+            full_reflections: get("full_reflections"),
+            shadow_smoothing: get("shadow_smoothing"),
             draw_scale: get("draw_scale"),
             crowd_density: get("crowd_density"),
             traffic_density: get("traffic_density"),
@@ -417,6 +426,27 @@ mod tests {
             old.as_object_mut().unwrap().remove(key).unwrap();
         }
         assert_ne!(serde_json::from_value::<Settings>(old).unwrap(), balanced);
+    }
+
+    #[test]
+    fn observed_filter_and_reflection_options_are_distinct_from_unknown() {
+        let profile = |option: &str| Settings::from_choices("series-s", "1920x1080", |key| {
+            if key == option { "on".into() } else { "default".into() }
+        });
+        let defaults = profile("");
+        for (setting, field) in [
+            ("anisotropic_filtering", "anisotropicFiltering"),
+            ("full_reflections", "fullReflections"),
+            ("shadow_smoothing", "shadowSmoothing"),
+        ] {
+            let enabled = profile(setting);
+            assert_ne!(enabled, defaults);
+            let mut record = serde_json::to_value(&enabled).unwrap();
+            assert_eq!(record.as_object_mut().unwrap().remove(field).unwrap(), "on");
+            let legacy = serde_json::from_value::<Settings>(record).unwrap();
+            assert_ne!(legacy, enabled);
+            assert_ne!(legacy, defaults);
+        }
     }
 
     #[test]

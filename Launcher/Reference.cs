@@ -133,16 +133,41 @@ partial class Launcher {
            !StabilityAdvice(0,1,0,0).StartsWith("Missing rendering"))return false;
         string before=String.Join("\n",ProfileLines());
         var saved=profiles[profile];
+        var priorCache=cacheOverride;
+        string probe=Path.Combine(Home,".gpu-test-"+Guid.NewGuid().ToString("N"));
+        string hint=null;
         try{
+            Directory.CreateDirectory(probe);
+            cacheOverride=probe;
             profiles[profile]=new System.Collections.Generic.Dictionary<string,string>(saved);
             Overrides["shader_preload"]="full";
             var full=Command(false).EnvironmentVariables;
             if(full["LARP_LAZY_PIPELINES"]!="0" || full["LARP_LAZY_DRAWN_REPLAY"]!="0")return false;
             Overrides["shader_preload"]="previously used";
+            Overrides["fps_target"]="40";
+            Overrides["upscaler"]="dlss";
+            Overrides["upscaler_mode"]="quality";
+            if(Command(false,"dlss").EnvironmentVariables["MADGE_FPS_TARGET"]!=null)return false;
             var used=Command(false).EnvironmentVariables;
+            if(used["MADGE_FPS_TARGET"]!="40" || used["MADGE_TUNE_KEY"].Length!=32)return false;
+            if(Command(true).EnvironmentVariables["MADGE_TUNE_KEY"]!=null)return false;
+            hint=Path.Combine(probe,"madge-gpu-"+used["MADGE_TUNE_KEY"]+".hint");
+            File.WriteAllText(hint,"performance");
+            var tuned=Command(false).EnvironmentVariables;
+            if(tuned["LARP_UPSCALER_SCALE"]!="performance" || tuned["MADGE_FPS_TARGET"]!=null ||
+               Command(false,"fsr").EnvironmentVariables["LARP_UPSCALER_SCALE"]!="quality" ||
+               Overrides["upscaler_mode"]!="quality")return false;
+            File.WriteAllText(hint,"unknown");
+            if(Command(false).EnvironmentVariables["MADGE_FPS_TARGET"]!="40")return false;
+            Overrides["fps_target"]="30";
+            if(TuningKey()==used["MADGE_TUNE_KEY"])return false;
             if(used["LARP_LAZY_PIPELINES"]!="1" || used["LARP_LAZY_DRAWN_REPLAY"]!="1" ||
                used["LARP_WAIT_PIPELINES"]!="1" || used["LARP_CUT_PSO_PRELOAD"]!="1")return false;
-        }finally{profiles[profile]=saved;}
+        }finally{
+            profiles[profile]=saved;cacheOverride=priorCache;
+            if(hint!=null)File.Delete(hint);
+            if(Directory.Exists(probe))Directory.Delete(probe);
+        }
         foreach(var b in new[]{"dlss","fsr"}){
             var cmd=Command(false,b);
             var e=cmd.EnvironmentVariables;

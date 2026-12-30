@@ -93,6 +93,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Gather validated cache files for sequential startup reads on hard drives.
+    PackCache { root: PathBuf },
     /// Replay a private descriptor table trace on the CPU with the title closed.
     #[cfg(feature = "replay")]
     ReplayTables {
@@ -357,6 +359,12 @@ fn main() -> Result<()> {
         error.exit()
     });
     match cli.command {
+        Command::PackCache { root } => {
+            let count = larp_gpu::startup_pack::build(&root)?;
+            anyhow::ensure!(count > 0, "No shader cache entries found");
+            println!("{count} entries packed");
+            Ok(())
+        }
         #[cfg(feature = "replay")]
         Command::ReplayTables { capture, out, iterations, workers } => {
             larp_gpu::tablefill::replay::run(&capture, &out, iterations, workers)

@@ -4,28 +4,31 @@ A Windows x64 launcher based on VODKA Continued. The ZIP includes the runtime. Y
 
 [Download the Windows ZIP](https://github.com/farzadmk/Madge-Launcher/releases/latest/download/Madge-Launcher-Windows-x64.zip) · [Release history](https://github.com/farzadmk/Madge-Launcher/releases) · [Launcher preview](docs/customize.png)
 
-## What's new in 1.6.3
+## What's new in 1.6.4
 
-The launcher shows shader progress before opening the game window. Under **Advanced**, choose **Previously used** to prioritize shaders from earlier sessions and known slow first uses. Select **Test DLSS** or **Test FSR** for the 4K benchmark. **Balanced** enables 16× filtering. **Quality** also enables full-detail reflections.
+- **Display → Next-launch FPS target** lets you choose 30, 40 or 60 rendered FPS with DLSS, FSR or XeSS. Madge measures 24 consecutive seconds of gameplay. If the GPU stays overloaded, Madge lowers the internal resolution the next time you play. The footer shows the selected mode. Performance is the lowest automatic setting. The feature starts off, and switching it off restores your saved mode.
+- **Launcher → Pack cache** groups the shaders and pipelines used at startup into larger files for hard drives. Run it after playing once. On our test drive, packing only the startup set reduced the extra files from 1,065 MB to 671 MB (37%). Repacking took 94 seconds. The original cache stays in place.
+- **Shader preparation** now recognizes more previously drawn pipelines during startup. The progress window shows how many are ready. New areas can still pause while the driver builds missing pipelines.
+- **VRAM history** now accounts for anisotropic filtering, reflection detail and shadow smoothing. Live usage includes other apps on the same GPU. The estimate uses your settings until Madge records a matching session.
 
-An RTX 4060 8 GB averaged **15.89 FPS** over 994 frames in a local DLSS Quality stress test with selected pipeline history removed. One first-use frame took **393 ms**. New areas can still stutter. See the [release notes](https://github.com/farzadmk/Madge-Launcher/releases/tag/v1.6.3) for test conditions.
+## 4K gameplay with ray tracing
 
-## 4K performance test · Madge v1.6.2
+**GeForce RTX 4060 8 GB · Core i7-13700 · 32 GB RAM · Windows 11 Pro**
 
-**GeForce RTX 4060 8 GB** · Core i7-13700 · 32 GB RAM · Windows 11 Pro
+| DLSS mode | Internal resolution | Average FPS | Mean frame | Longest frame | Frames ≥100 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quality | 2560 × 1440 | 16.24 | 61.57 ms | 965.4 ms | 7 |
+| Balanced | 2224 × 1248 | 17.76 | 56.31 ms | 61.9 ms | 0 |
 
-**Test settings** — Series X, hardware ray tracing on, 2560 × 1440 upscaled to 3840 × 2160 with DLSS or FSR Quality, frame generation off. Both runs used full textures, 100% draw distance, pedestrian density and traffic density, with runtime mods off.
+The 30 FPS target suggested Balanced after sampling the Quality run. **Neither run reached 30 FPS.** Balanced rendered fewer pixels and averaged 9.4% more FPS in this comparison. It ran second with a shared cache and fewer draw calls per frame. The difference could change on another route or a cold cache.
 
-| Upscaler | Rendered FPS | Mean frame time | Frames / seconds | Session peak VRAM |
-| --- | ---: | ---: | ---: | ---: |
-| DLSS Quality | 16.52 | 60.53 ms | 1,022 / 61.86 | 6.38 GiB |
-| FSR Quality | 16.05 | 62.32 ms | 990 / 61.70 | 6.60 GiB |
+Six of the seven long frames in Quality included a pipeline wait. The Quality run also logged five failed asset reads, which may affect detail and timing. Both runs reused the startup shader cache without translation misses.
 
-These averages cover 12 consecutive gameplay intervals per run in an outdoor roadside scene on one PC with NVIDIA driver 621.47. The 4K window ran on a 1080p desktop. Traffic varied, a background build ran during the FSR test, and both runs logged asset read failures that may affect image quality. **No official score or fidelity rating is available.**
+We tested the release candidate once per mode using the same save and Series X settings. Output was a 3840 × 2160 window on a 1080p desktop, with hardware ray tracing, full textures, 100% draw distance, pedestrians and traffic. Frame generation, ray reconstruction and runtime mods were off. We divided total frames by elapsed time across [12 gameplay intervals per mode](docs/benchmarks/4060-4k-1.6.4.csv) after warm-up. These are local measurements. Only the Quality run uses the community test resolution. We have no official score or visual fidelity rating.
 
 ### How the community test works
 
-The test settings and scoring rules come from [Portwatch VI](https://portwatch-vi.xyz/). The RTX 4060 results above were measured locally with Madge v1.6.2.
+The test settings and scoring rules come from [Portwatch VI](https://portwatch-vi.xyz/). For a matching run, choose **Advanced → Test DLSS** or **Test FSR**. Both use Quality upscaling from 1440p to 4K, hardware ray tracing and no frame generation. Madge disables FPS tuning for this test. Follow the same route for the 30-second warm-up and 60-second capture. Close the game when capture finishes to find the report in the **Benchmarks** folder.
 
 | Milestone | Cumulative points | What testers verify |
 | --- | ---: | --- |
@@ -38,27 +41,6 @@ The test settings and scoring rules come from [Portwatch VI](https://portwatch-v
 After Playable, **frame rate** contributes up to 35 points using the median tester FPS divided by 30. Results above 60 FPS can earn bonus points. **Graphical fidelity** contributes up to 35 points based on comparison with Xbox Series X. It receives full weight from 20 FPS and scales down proportionally below that.
 
 Each milestone needs three testers. From In the world onward, each report needs a screenshot or log. A mode needs 25 testers measuring both frame rate and picture quality to qualify. Reports expire after 14 days. Fidelity reports lose half their weight every two days, with more weight given to screenshots and frame-time logs and less to new accounts.
-
-## Measured VRAM at 1080p
-
-Madge recorded these separate runs on the RTX 4060 with NVIDIA driver 621.47. Both used the same graphics settings.
-
-| Launch mode | Samples | Median VRAM | Peak VRAM |
-| --- | ---: | ---: | ---: |
-| Clean | 36,537 | 4.83 GiB | 5.18 GiB |
-| Modded | 248,062 | 5.38 GiB | 6.28 GiB |
-
-The median uses the last reading in each sampling interval. The Modded run had almost seven times as many samples. These runs do not isolate the VRAM cost of mods.
-
-### Settings used for the VRAM runs
-
-| Tab | Settings |
-| --- | --- |
-| Graphics | Series S · DLSS · Performance upscaling |
-| Display | 1920 × 1080 · DLSS frame generation 2× |
-| Game | Full textures · 50% draw distance · 40% pedestrian density · 40% traffic density |
-
-If VRAM gets close to the Windows budget, try **Game → Texture quality → 1 level down**. The launcher's **Live usage** includes other apps using the GPU. **Estimated VRAM** predicts usage until Madge has a matching recording.
 
 ## First launch
 

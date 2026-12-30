@@ -131,6 +131,7 @@ pub use sampler::{
     upscaler_bias_is_whole, with_asked_samplers,
 };
 pub mod shader_cache;
+pub mod startup_pack;
 pub mod shader_replace;
 pub mod sharpen;
 mod memory;
