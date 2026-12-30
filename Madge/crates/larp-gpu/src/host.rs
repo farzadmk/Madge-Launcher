@@ -25,6 +25,8 @@ use crate::heapfeed::heap_scatter_enabled as heap_scatter_on;
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod reference;
+pub(crate) mod splash;
 mod ending;
 mod hitch_detail;
 mod sweepfree;
@@ -22997,16 +22999,16 @@ impl Plots {
     }
 }
 
-/// A copy counter pair (microseconds and bytes). The once-a-second line
+/// A pair of related counters. The periodic report
 /// drains these counters *after* a present. Work between that sample and
 /// the drain belongs to the next interval.
 #[derive(Default)]
-struct HitchCopies {
+struct IntervalCounters {
     last: [u64; 2],
     carry: [u64; 2],
 }
 
-impl HitchCopies {
+impl IntervalCounters {
     fn sample(&mut self, now: [u64; 2]) -> [u64; 2] {
         let last = std::mem::replace(&mut self.last, now);
         let carry = std::mem::take(&mut self.carry);
@@ -23031,8 +23033,8 @@ fn clean_refreshes_skip_the_counter_and_mixed_refreshes_keep_each_copy() {
 
 #[test]
 fn hitch_copy_samples_separate_consecutive_frames() {
-    let mut prep = HitchCopies::default();
-    let mut back = HitchCopies::default();
+    let mut prep = IntervalCounters::default();
+    let mut back = IntervalCounters::default();
     // The first present establishes the baseline, including any startup work.
     prep.sample([300, 500]);
     back.sample([50, 20]);
@@ -23044,7 +23046,7 @@ fn hitch_copy_samples_separate_consecutive_frames() {
 
 #[test]
 fn hitch_copy_samples_straddle_the_second_counter_reset() {
-    let mut copies = HitchCopies::default();
+    let mut copies = IntervalCounters::default();
     assert_eq!(copies.sample([400, 100]), [400, 100]);
     assert_eq!(copies.sample([550, 1000]), [150, 900]);
     copies.drained([600, 1020]);
@@ -23070,6 +23072,8 @@ impl crate::device::Device {
 /// The frame rate, shown in the window's caption every second and logged
 /// every few seconds.
 struct Meter {
+    reference: Option<Box<reference::Capture>>,
+    reference_done: bool,
     since: std::time::Instant,
     frames: u32,
     #[cfg(feature = "diagnostics")]
@@ -23085,8 +23089,8 @@ struct Meter {
     intervals: Vec<u32>,
     gate: crate::frame::GateStats,
     adaptive_wait_us: u64,
-    prep_copies: HitchCopies,
-    back_copies: HitchCopies,
+    prep_copies: IntervalCounters,
+    back_copies: IntervalCounters,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
@@ -23103,6 +23107,8 @@ impl Meter {
     fn new() -> Self {
         let now = std::time::Instant::now();
         Meter {
+            reference: reference::Capture::requested(),
+            reference_done: false,
             since: now,
             frames: 0,
             #[cfg(feature = "diagnostics")]
@@ -23115,8 +23121,8 @@ impl Meter {
             intervals: Vec::new(),
             gate: Default::default(),
             adaptive_wait_us: 0,
-            prep_copies: HitchCopies::default(),
-            back_copies: HitchCopies::default(),
+            prep_copies: IntervalCounters::default(),
+            back_copies: IntervalCounters::default(),
             caption: None,
             plots: Plots::new(),
         }
@@ -23186,6 +23192,12 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
             self.intervals.push(dt_us);
+            if let Some(capture) = self.reference.as_mut()
+                && capture.frame(dt_us, frame_draws, h_us[HITCH_PSO_WAIT])
+            {
+                self.reference = None;
+                self.reference_done = true;
+            }
             self.adaptive_wait_us += h_us[HITCH_ADAPTIVE_WAIT];
             crate::reflex::frame_load(crate::reflex::Load {
                 gpu_wait_us: h_us[HITCH_GPU_WAIT],
@@ -23318,6 +23330,9 @@ impl Meter {
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect_count = crate::list::take_indirect();
+        if let Some(capture) = self.reference.as_mut() {
+            capture.drained([dropped_count, indirect_count]);
+        }
         let indirect = indirect_count as f64 / frames;
         // A single lost draw can round to zero in the per-frame summary.
         // Reuse the same interval and counters without draining them twice.
@@ -23637,7 +23652,13 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | Madge {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = if let Some(run) = &self.reference {
+            format!(" | {} | {fps:.0} fps", run.progress())
+        } else if self.reference_done {
+            format!(" | 4K capture complete | {fps:.0} fps")
+        } else {
+            format!(" | Madge {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame")
+        };
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -24164,7 +24185,10 @@ impl Host {
             // windowed was requested via settings or LARP_DISPLAY_MODE.
             let asked = DISPLAY_ASKED.load(Ordering::Acquire);
             let env_mode = std::env::var("LARP_DISPLAY_MODE").ok();
-            if startup_borderless(asked, env_mode.as_deref()) {
+            let borderless = startup_borderless(asked, env_mode.as_deref());
+            if splash::defer(hwnd, borderless) {
+                // The loader applies the requested mode when it reveals this window.
+            } else if borderless {
                 let _ = PostMessageW(
                     Some(hwnd),
                     WM_APP_BORDERLESS,
@@ -26451,7 +26475,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("Madge"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            if splash::pending() { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPEDWINDOW | WS_VISIBLE },
             x,
             y,
             w,

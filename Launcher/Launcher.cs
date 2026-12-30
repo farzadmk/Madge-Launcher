@@ -16,7 +16,7 @@ using System.Collections.Generic;
 
 [assembly: AssemblyTitle("Madge Launcher")]
 [assembly: AssemblyProduct("Madge")]
-[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyVersion("1.6.3.0")]
 
 partial class Launcher {
     const string Title="Madge Launcher";
@@ -169,26 +169,35 @@ partial class Launcher {
             Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
         }
     }
-    ProcessStartInfo Command(bool check){
-        var info=new ProcessStartInfo(Runner,"run \""+Game+"\" --console "+Value("console")+(check?"":" --execute"+(mode==2?"":" -- -skipToIIS"))){
-            WorkingDirectory=Work,UseShellExecute=false,CreateNoWindow=true,
-            RedirectStandardOutput=check,RedirectStandardError=check
+    ProcessStartInfo Command(bool check,string reference=null){
+        bool bench=reference!=null;
+        var executable=bench?paths[0]:Game;
+        var runtime=bench?BuiltIn:Runner;
+        var console=bench?"series-x":Value("console");
+        var info=new ProcessStartInfo(runtime,"run \""+executable+"\" --console "+console+(check?"":" --execute"+(bench||mode==2?"":" -- -skipToIIS"))){
+            WorkingDirectory=Path.GetDirectoryName(runtime),UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=check||bench,RedirectStandardError=check||bench
         };
         var env=info.EnvironmentVariables;
         if(resolutionOverride!="")env["LARP_RESOLUTION"]=resolutionOverride;
-        env["LARP_GAME_DIR"]=Path.GetDirectoryName(Game);
+        string gameFolder=String.IsNullOrEmpty(executable)?"":Path.GetDirectoryName(executable)??"";
+        env["LARP_GAME_DIR"]=gameFolder;
         env["LARP_DATA_DIR"]=Data;
         env["LARP_CACHE_DIR"]=CacheFolder;
-        env["LARP_MNK_BINDINGS"]=Bindings;
-        if(TrueKeys)env["LARP_MOUSE_RAW_THREAD"]="0";
-        env["LARP_NO_MODS"]=mode==2?"1":"0";
+        bool keys=gameFolder!="" && File.Exists(Path.Combine(gameFolder,"truekeys.ini"));
+        env["LARP_MNK_BINDINGS"]=bench?Path.Combine(keys?gameFolder:Root,"bindings.ini"):Bindings;
+        if(keys)env["LARP_MOUSE_RAW_THREAD"]="0";
+        env["LARP_NO_MODS"]=bench||mode==2?"1":"0";
         env["LARP_MODS_DIR_ONLY"]="1";
         env["LARP_MODS_DIR"]=Mods;
-        ApplyProfile(info);
-        if(mode==1)env["LARP_UPSCALER_SCALE"]="balanced";
+        if(bench)ReferenceSettings(info,reference);
+        else{
+            ApplyProfile(info);
+            if(mode==1)env["LARP_UPSCALER_SCALE"]="balanced";
+        }
         foreach(string name in new[]{"shader-replace","dlss","fsr","streamline","xess"}){
             string dir=Path.Combine(RuntimeFolder,name);
-            if(name!="shader-replace" && Root!=Home && Directory.Exists(Path.Combine(Home,name)))
+            if(!bench && name!="shader-replace" && Root!=Home && Directory.Exists(Path.Combine(Home,name)))
                 dir=Path.Combine(Home,name);
             if(Directory.Exists(dir))env[name=="shader-replace"?"LARP_SHADER_REPLACE":name=="streamline"?"LARP_STREAMLINE_DIR":"LARP_"+name.ToUpperInvariant()+"_PATH"]=dir;
         }
@@ -198,32 +207,44 @@ partial class Launcher {
         if(e.Data==null)return;
         lock(log){if(log.Count==180)log.Dequeue();log.Enqueue(e.Data.Substring(0,Math.Min(2048,e.Data.Length)));}
     }
-    void Launch(bool check){
+    void Launch(bool check,string reference=null){
         if(child!=null || installing)return;
-        if(Validate(paths,mode!=2)!=null){Setup(true);return;}
+        bool bench=reference!=null;
+        if(Validate(paths,!bench && mode!=2)!=null){Setup(true);return;}
         if(Running()){Error("A runtime is already open. Close it before starting another session.");return;}
-        if(!File.Exists(Runner) || Digest(Runner)!=runtimeHash){Error("Restart Madge to restore its built-in files.");return;}
+        string runtime=bench?BuiltIn:Runner;
+        if(!File.Exists(runtime) || Digest(runtime)!=runtimeHash){Error("Restart Madge to restore its built-in files.");return;}
         try{CheckCache(CacheFolder);}
         catch(Exception e){SelectTab(4);EditCache(true);CacheError(e);return;}
-        var p=new Process{StartInfo=Command(check)};
+        var p=new Process{StartInfo=Command(check,reference)};
         if(check){log.Clear();p.OutputDataReceived+=Capture;p.ErrorDataReceived+=Capture;}
-        p.Start();
+        if(bench){
+            benchmarkResult=null;
+            benchmarkReadFailed=false;
+            p.OutputDataReceived+=ObserveBenchmark;
+            p.ErrorDataReceived+=ObserveBenchmark;
+        }
+        if(!check)OpenLoader(p.StartInfo);
+        try{p.Start();}
+        catch(Exception ex){CloseLoader();p.Dispose();Error("Launch failed. "+ex.Message);return;}
         child=p;
         checking=check;
+        benchmarking=bench;
         Get<Button>("UpdateButton").IsEnabled=false;
-        if(check){p.BeginOutputReadLine();p.BeginErrorReadLine();}
+        if(check || bench){p.BeginOutputReadLine();p.BeginErrorReadLine();}
         Get<Button>("Play").IsEnabled=Get<Button>("Check").IsEnabled=Get<Button>("Setup").IsEnabled=Get<UniformGrid>("Modes").IsEnabled=false;
         Get<Grid>("Body").IsEnabled=Get<UniformGrid>("Presets").IsEnabled=Get<Button>("Mode").IsEnabled=Get<Button>("Arrow").IsEnabled=false;
         Get<TextBlock>("PlayLabel").Text=check?"Checking…":"Running";
-        Status(check?"Checking setup…":"Game running",true);
+        Status(check?"Checking setup…":bench?"4K test running":"Game running",true);
         if(!check){
-            try{Write(paths);}catch(IOException){}catch(UnauthorizedAccessException){}
+            if(!bench)try{Write(paths);}catch(IOException){}catch(UnauthorizedAccessException){}
             w.WindowState=WindowState.Minimized;
         }
         poll.Start();
     }
     void Finished(){
         if(child==null||!child.HasExited)return;
+        CloseLoader();
         poll.Stop();
         child.WaitForExit();
         int result=child.ExitCode;
@@ -241,6 +262,10 @@ partial class Launcher {
             Status(checking?"Setup check failed":"Launch failed",false);
             Error(checking?"The setup check failed with code "+result+location:"The game stopped with exit code "+result+". Run Check setup to inspect the selected files.");
         }else if(checking)Status("Setup check passed",true);
+        if(benchmarking){
+            benchmarking=false;
+            if(result==0)ShowBenchmark();
+        }
     }
     Launcher(bool isTest){
         testing=isTest;
@@ -264,6 +289,7 @@ partial class Launcher {
         Click("Save",Save);
         for(int i=0;i<Fields.Length;i++){int n=i;Click("Pick"+Fields[i],delegate{Pick(n);});}
         poll.Tick+=delegate{Finished();};
+        w.Closed+=delegate{CloseLoader();};
         Load();
         var modes=Get<UniformGrid>("Modes");
         for(int i=0;i<3;i++){
@@ -294,6 +320,7 @@ partial class Launcher {
         if(!w.IsLoaded || Get<Button>("Play").ActualWidth<170)return 21;
         if(Fields.Length!=3 || !File.Exists(BuiltIn) || w.FindName("RuntimePath")!=null || w.FindName("PickRuntime")!=null)return 24;
         if(setup){
+            if(!TestReference())return 117;
             var oldGpu=gpu;var oldNvidia=nvidia;var oldAmd=amd;var oldTotal=totalMiB;
             try{
                 foreach(string device in new[]{"Radeon RX test","Intel Arc test","GTX test","RTX test"}){
@@ -323,6 +350,7 @@ partial class Launcher {
                 totalMiB=8192;liveMiB=1400;nvidia=true;amd=false;gpu="RTX test";baseline=new string[0];
                 profiles[profile]=new Dictionary<string,string>{{"resolution","1920x1080"},{"frame_generation","2x"},{"frame_generator","dlss"}};
                 UsePreset(0);
+                if(Command(false).EnvironmentVariables["LARP_FULL_REFLECTIONS"]!="off")return 121;
                 var estimate=Get<TextBlock>("Estimate").Text;
                 var live=Get<TextBlock>("Memory").Text;
                 double lowWidth=Get<Border>("Meter").Width;
@@ -330,6 +358,8 @@ partial class Launcher {
                 UsePreset(1);
                 if(Get<TextBlock>("Estimate").Text==estimate || Get<Border>("Meter").Width<=lowWidth)return 82;
                 UsePreset(3);
+                if(Command(false).EnvironmentVariables["LARP_ANISO_16"]!="on" ||
+                   Command(false).EnvironmentVariables["LARP_FULL_REFLECTIONS"]!="on")return 122;
                 if(EstimateMiB()!=5940 || Get<TextBlock>("Memory").Text!=live)return 83;
                 var records=observations.ToArray();observations.Clear();
                 var driver=adapterDriver;adapterDriver="test";
@@ -339,6 +369,8 @@ partial class Launcher {
                 observations.Add(obs);MemoryView();
                 if(!obs.Valid() || Get<TextBlock>("Source").Text!="Estimated VRAM")return 87;
                 UsePreset(2);
+                if(Command(false).EnvironmentVariables["LARP_ANISO_16"]!="on" ||
+                   Command(false).EnvironmentVariables["LARP_FULL_REFLECTIONS"]!="off")return 123;
                 if(Get<TextBlock>("Source").Text!="Recorded VRAM" || Get<Border>("Meter").Width!=205.5)return 88;
                 foreach(string key in new[]{"draw_scale","crowd_density","traffic_density"}){
                     Choose(key,"100%");

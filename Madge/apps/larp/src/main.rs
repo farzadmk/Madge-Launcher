@@ -315,7 +315,8 @@ fn main() -> Result<()> {
         .as_ref()
         .is_ok_and(|cli| cli.command.starts_title())
         .then(larp_hle::modules::xmem::reserve_low4g_cushion);
-    larp_gpu::overlay::set_version(env!("CARGO_PKG_VERSION"));
+    // Both the performance HUD and F10 use the unversioned Madge label.
+    // Keep the upstream crate version in diagnostics only.
     larp_core::logging::init();
     struct LogFlushGuard;
     impl Drop for LogFlushGuard {

@@ -362,8 +362,14 @@ fn face_rig_supported(amd: bool, wine: bool, wave: u32, null: u32, heap_view: u3
 /// `tests/v072_cache_compat.rs` fails when a built file has another digest than
 /// the one here.
 const ROADS: &[(ReplacementKey, [u8; 16])] = &[
+    // Continued 1.1.3, DXC 1.8.2502.11.
     ((ReplacementHash(0xd4f7_cbbb_f181_e452), "pixel"), [
         0x36, 0xd5, 0xfa, 0x16, 0x4c, 0x68, 0xb0, 0x8f, 0x98, 0x6c, 0x51, 0xf0, 0x30, 0xb8, 0x62, 0x65,
+    ]),
+    // Same road program built with SDK 26100 and DXC 1.9.2602.17.
+    // Only the compiler metadata changed. Keep custom replacements distinct.
+    ((ReplacementHash(0xd4f7_cbbb_f181_e452), "pixel"), [
+        0x40, 0x60, 0xf0, 0xc4, 0xfc, 0x0f, 0x3a, 0x08, 0xd0, 0x80, 0x38, 0x80, 0x8a, 0xcd, 0x89, 0x6a,
     ]),
 ];
 
@@ -1930,6 +1936,8 @@ mod tests {
             bytes[4..20].copy_from_slice(digest);
             assert!(super::packaged_road(*key, &bytes));
             assert!(!super::packaged_road((key.0, "compute"), &bytes));
+            bytes[4] ^= 1;
+            assert!(!super::packaged_road(*key, &bytes));
         }
     }
 

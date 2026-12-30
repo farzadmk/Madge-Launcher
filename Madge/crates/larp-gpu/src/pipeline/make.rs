@@ -415,6 +415,9 @@ pub(crate) struct Pending {
     /// workers. Only lasting work ([`Pending::lasting`]) still waits for it,
     /// within the frame's budget.
     slow: AtomicBool,
+    /// Frame already blocked inside a synchronous driver call on a title thread.
+    /// Only read on a pipeline miss, after the queue lock serializes claims.
+    inline_frame: AtomicU64,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -468,6 +471,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             slow: AtomicBool::new(false),
+            inline_frame: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             #[cfg(feature = "diagnostics")]
@@ -492,6 +496,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             slow: AtomicBool::new(false),
+            inline_frame: AtomicU64::new(u64::MAX),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             #[cfg(feature = "diagnostics")]
@@ -1268,7 +1273,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
     }
     let started = Instant::now();
     let startup = recovering_preloads();
-    let made_here_flag = (startup || !drivercache::adaptive() || drivercache::warm_mapped()) && claim(p);
+    let made_here_flag = (startup || !drivercache::adaptive() || drivercache::warm_mapped()) && claim_for(p, frame);
     if made_here_flag {
         let _noted = crate::stall::doing(crate::stall::Doing::PipelineMake, frame);
         make_here(p);
@@ -1279,6 +1284,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
             if p.lasting() {
                 return max;
             }
+            let max = shared_compile_limit(p, frame, max);
             frame_wait_left(&mut FIRST.lock().unwrap_or_else(|e| e.into_inner()), frame, started, max)
         });
         wait_for_worker(p, frame, started, limit);
@@ -1357,6 +1363,18 @@ fn worker_wait_limit(p: &Pending, startup: bool) -> Option<Duration> {
         return None;
     }
     Some(Duration::from_secs(if p.lasting() { 10 } else { 1 }))
+}
+
+// Peers waiting for the same synchronous compile cannot advance this frame
+// by dropping their draws. A 1362 ms first use lost three draws at the 1 s
+// deadline. Give that owner a bounded grace period, still charged against
+// the same frame-wide clock. Background workers keep the original limit.
+fn shared_compile_limit(p: &Pending, frame: u64, max: Duration) -> Duration {
+    if frame != u64::MAX && p.inline_frame.load(Ordering::Acquire) == frame {
+        max.max(Duration::from_secs(2))
+    } else {
+        max
+    }
 }
 
 /// What is left of `max` for the world waits of `frame`, counted from when the
@@ -1582,11 +1600,16 @@ fn bump(p: &Arc<Pending>) {
 /// and no worker has taken it ([`Queue::pop_any`] passes it over then); whether
 /// it did.
 fn claim(p: &Pending) -> bool {
+    claim_for(p, u64::MAX)
+}
+
+fn claim_for(p: &Pending, frame: u64) -> bool {
     let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let state = p.queue_state.load(Ordering::Relaxed);
     if state != QUEUED && state != REQUESTED {
         return false;
     }
+    p.inline_frame.store(frame, Ordering::Release);
     p.queue_state.store(MAKING, Ordering::Relaxed);
     true
 }
@@ -1633,6 +1656,7 @@ fn make_here(p: &Pending) {
     HERE_NOW.fetch_add(1, Ordering::Relaxed);
     let active = drivercache::adaptive().then(|| HERE_STARTS.begin(Instant::now()));
     p.make_caught();
+    p.inline_frame.store(u64::MAX, Ordering::Release);
     drop(active);
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
@@ -1838,6 +1862,28 @@ fn prior_quads() -> &'static HashSet<String> {
     QUADS.get_or_init(super::created::quads)
 }
 
+// First-use waits of 141-1788 ms in 1440p -> 4K traces. Match both stages,
+// never a whole mesh or pixel family. These share the existing predicted
+// PSO limit, shadow reserve and memory headroom checks.
+const WORLD_STALLS: &[(&str, &str)] = &[
+    ("852818c44e20dc70", "f6e7139e15a906d8"),
+    ("5d6f6107c4638db6", "8e0e6de930426c87"),
+    ("8d852c9f6debf6d5", "0f4693d56bb63abc"),
+    ("413144fb9d62e37e", "f65aa94817852635"),
+    ("a5a65da1ad3cd81a", "e819d0b31c213166"),
+    ("9d589557b6377dc3", "269902fbf875d9f9"),
+    ("2f1ee626aa9309a9", "accdc6ffa5130fa5"),
+    ("154814a25693733e", "7bfe0aba2e325112"),
+    ("04b9be3756e8f41c", "1af4a50c7fb40c97"),
+    ("1ac06b126e55082b", "d91190df1426cc9c"),
+    ("f482a8399c984d3e", "2567ef6bc3625832"),
+    ("0da3e39c2e8d3810", "ce1481325c93bb70"),
+    ("69d2649001d02e9f", "99d8de14bdb12a3a"),
+    ("5a801f1f568c7abd", "4fb658bc796985d3"),
+    ("94e556bd891ddd88", "61221a3ae1846396"),
+    ("2e6e21343a950968", "52652627386cb803"),
+];
+
 // Whiskey v0.1.1 (@frizzynero) identified these exact stage pairs and
 // the 8755... mesh. The other mesh blocked a local first draw at zero RTs.
 // A material using the same mesh is a different candidate.
@@ -1846,6 +1892,9 @@ fn cut_pair(a: (&str, &str), b: (&str, &str)) -> bool {
         (stage, ("pixel", ps)) | (("pixel", ps), stage) => (stage, ps),
         _ => return false,
     };
+    if first.0 == "mesh" && WORLD_STALLS.contains(&(first.1, pixel)) {
+        return true;
+    }
     matches!((first, pixel),
         // Three open-world first-use stalls (625-1286 ms). Ten recorded
         // state combinations. Use the exact pair, never all materials of a mesh.
@@ -1911,7 +1960,72 @@ fn predictions() -> Predictions {
 // working set and never manufacture quad history from a prediction.
 const CUT_LIMIT: usize = 64;
 const SIBLING_LIMIT: usize = 128;
-static CUTS: AtomicUsize = AtomicUsize::new(0);
+// Exact graphics states with first-use waits >= 500 ms in local 1440p -> 4K
+// traces. A key covers the ordered shader stages AND graphics state. Keep
+// sorted. The same material can have many cheap states we shouldn't keep.
+const SLOW_STATES: &[&str] = &[
+    "028ab13d1892c083495ceeac5aacdca6", // 1788 ms
+    "10199eec0965590cb71d34fc058c4b13", // 557 ms
+    "1099b3360697bf75103842fb0b77867d", // 569 ms
+    "161f3d88686660bfa54222426e67f9a3", // 689 ms
+    "1d6f0236acbd13eb5b5382b41baf35c6", // 786 ms
+    "23208ba8430de19ee6d47dfa5037a01b", // 693 ms
+    "3b1ced4e81c9de2afbab25dbc892416f", // 581 ms
+    "3ca7a764c2789643866fff223e5fddb2", // 519 ms
+    "4e7c23423759549183fa5a83d3e1c1f2", // 561 ms
+    "67100f46fae74baea335f028997f6c9c", // 891 ms
+    "6a213cfbd3ae2e6e8d4bb5483f5ccf8b", // 706 ms
+    "6d07d7b60e483e970e58e35a6668cc41", // 770 ms
+    "759f5d42886d8d2021382b3280f6b598", // 721 ms
+    "7d5247ee896dbb73a119a3485a6c9f37", // 621 ms
+    "7dac7235b8cfd2ad179bb6df0ed74fab", // 1362 ms
+    "84a3e3f070b2efd26e665f47f58fbdb3", // 801 ms
+    "9a3efed8e53b77c91a44bf164423ec36", // 662 ms
+    "bdfff12c33737a0dfe1384bfff11a78d", // 508 ms
+    "d05ebd89f28c7537fc2bfa7fde8e1506", // 682 ms
+    "dc3168f6a590d1a77962fdd5160731b7", // 566 ms
+    "dc7c3d59844a178721b892f16ccd64f8", // 521 ms
+    "e4031d21216512c5f6e3ca3b4ec0ad31", // 579 ms
+];
+
+// The title and the list race to enqueue states. A single first-come counter
+// lets early material variants exhaust the budget even when the most costly
+// state appears near the very end. Partition the same 64 slots at startup.
+// States already in draw history give their slot back to general prediction.
+struct CutBudget {
+    missing: HashSet<&'static str>,
+    slow: AtomicUsize,
+    general: AtomicUsize,
+}
+
+impl CutBudget {
+    fn new(drawn: &HashSet<String>, quads: &HashSet<String>) -> Self {
+        // A quad mask also queues its base, even in histories that only
+        // contain the variant. Never reserve a second slot for that base.
+        let missing = SLOW_STATES.iter().copied()
+            .filter(|key| !drawn_history(key, drawn, quads).0).collect();
+        Self { missing, slow: AtomicUsize::new(0), general: AtomicUsize::new(0) }
+    }
+
+    fn priority(&self, key: &str) -> bool {
+        self.missing.contains(key)
+    }
+
+    fn general_limit(&self, limit: usize) -> usize {
+        limit.saturating_sub(self.missing.len())
+    }
+
+    fn total(&self) -> usize {
+        self.slow.load(Ordering::Relaxed) + self.general.load(Ordering::Relaxed)
+    }
+}
+
+static CUTS: OnceLock<CutBudget> = OnceLock::new();
+
+fn cut_budget() -> &'static CutBudget {
+    CUTS.get_or_init(|| CutBudget::new(prior_draws(), prior_quads()))
+}
+
 static PREDICTIONS_SKIPPED: AtomicU64 = AtomicU64::new(0);
 
 fn prediction_room(memory: Option<(u64, u64)>, card: Option<crate::cardmem::Figures>) -> bool {
@@ -1919,7 +2033,7 @@ fn prediction_room(memory: Option<(u64, u64)>, card: Option<crate::cardmem::Figu
         && card.is_some_and(|f| f.target().saturating_sub(f.used) >= f.reserve())
 }
 
-fn mark_prediction(p: &Pending, lazy: bool, cuts: bool, sibling: bool, count: &AtomicUsize) {
+fn mark_prediction(p: &Pending, lazy: bool, cuts: Option<&CutBudget>, sibling: bool) {
     if p.computes() || p.base.is_some() {
         return;
     }
@@ -1927,15 +2041,17 @@ fn mark_prediction(p: &Pending, lazy: bool, cuts: bool, sibling: bool, count: &A
     if tier == TIER_DRAWN || tier == TIER_PREDICTED || (!lazy && tier == TIER_NO_DEPTH_SHADOW) {
         return;
     }
-    let limit = if cuts {
-        cut_limit(
+    let quota = cuts.and_then(|budget| {
+        if budget.priority(p.key()) {
+            return Some((&budget.slow, budget.missing.len()));
+        }
+        let limit = cut_limit(
             p.shaders.iter().map(|s| (s.stage, s.hash.as_str())),
             || p.graphics.as_ref().is_none_or(|g| g.targets.NumRenderTargets == 0),
-        )
-    } else {
-        0
-    };
-    if limit != 0 {
+        );
+        (limit != 0).then(|| (&budget.general, budget.general_limit(limit)))
+    });
+    if let Some((count, limit)) = quota {
         // The list reader and the title may race to admit the same key.
         if count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < limit).then_some(n + 1)).is_err() {
             return;
@@ -1944,7 +2060,7 @@ fn mark_prediction(p: &Pending, lazy: bool, cuts: bool, sibling: bool, count: &A
         return;
     }
     if p.preload_tier.compare_exchange(tier, TIER_PREDICTED, Ordering::Relaxed, Ordering::Relaxed).is_err()
-        && limit != 0
+        && let Some((count, _)) = quota
     {
         count.fetch_sub(1, Ordering::Relaxed);
     }
@@ -1983,7 +2099,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     if !p.computes() && prior_draws().contains(p.key()) {
         p.mark_preload_drawn();
     } else if plan.cuts {
-        mark_prediction(&p, lazy, true, false, &CUTS);
+        mark_prediction(&p, lazy, Some(cut_budget()), false);
     }
     if preload_on_creation(lazy, p.computes(), p.preload_tier()) {
         queue(&p);
@@ -2021,23 +2137,27 @@ fn select_lazy(
     list: &mut Vec<super::created::Listed>,
     history: Option<(&HashSet<String>, &HashSet<String>)>,
     siblings: &HashSet<String>,
-    predict_cuts: bool,
+    budget: Option<&CutBudget>,
 ) {
     let mut cuts = 0;
     list.retain(|record| {
         if record.shaders.is_empty() || matches!(record.shaders.as_slice(), [only] if only.0 == "compute") {
             return false;
         }
-        if history.is_some() || !siblings.is_empty() {
+        if history.is_some() || !siblings.is_empty() || budget.is_some_and(|b| !b.missing.is_empty()) {
             let key = record.key();
             if siblings.contains(&key) || history.is_some_and(|(drawn, quads)| drawn_history(&key, drawn, quads).0) {
                 return true;
             }
+            if budget.is_some_and(|b| b.priority(&key)) {
+                return true;
+            }
         }
-        if predict_cuts && cuts < cut_limit(
+        let Some(budget) = budget else { return false };
+        if cuts < budget.general_limit(cut_limit(
             record.shaders.iter().map(|(stage, hash)| (*stage, hash.as_str())),
             || record.graphics().is_none_or(|g| g.targets.NumRenderTargets == 0),
-        ) {
+        )) {
             cuts += 1;
             return true;
         }
@@ -2092,9 +2212,10 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions, baseline: ProgressC
         // Lazy creation alone cannot prepare it before the immediate draw.
         // Filter before resolving shaders so unused permutations retain
         // neither a container nor a shared Pending for the entire session.
+        let budget = (predict && plan.cuts).then(cut_budget);
         let mut containers = if lazy {
             let history = replay_drawn.then_some((drawn_keys, with_variant));
-            select_lazy(&mut list, history, &siblings, predict && plan.cuts);
+            select_lazy(&mut list, history, &siblings, budget);
             let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
             super::created::selected_containers(&hashes)
         } else {
@@ -2143,7 +2264,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions, baseline: ProgressC
                 drawn_marked += 1;
             } else if predict {
                 let sibling = siblings.contains(p.key());
-                mark_prediction(&p, lazy, plan.cuts, sibling, &CUTS);
+                mark_prediction(&p, lazy, budget, sibling);
                 if sibling && p.preload_tier() == TIER_PREDICTED {
                     related_preloads += 1;
                 }
@@ -2235,6 +2356,7 @@ pub(super) fn startup_active() -> bool {
 
 fn end_startup() {
     set_worker_phase(&HOLD, false);
+    crate::host::splash::ready();
     if let Some(observer) = super::PSO_OBSERVER.get() {
         (observer.drained)();
     }
@@ -2402,7 +2524,8 @@ pub fn wait_until_all_made() {
         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
         preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),
         kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
-        cut_preloads = CUTS.load(Ordering::Relaxed),
+        cut_preloads = CUTS.get().map_or(0, CutBudget::total),
+        slow_state_preloads = CUTS.get().map_or(0, |b| b.slow.load(Ordering::Relaxed)),
         predictions_skipped = PREDICTIONS_SKIPPED.load(Ordering::Relaxed),
         "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
     );
@@ -2709,6 +2832,9 @@ fn progress(baseline: ProgressCounts) {
             let counts = ProgressCounts::sample();
             let text = window.tick(counts, waiting, of, LISTING.load(Ordering::Acquire));
             let hold = HOLD.load(Ordering::Relaxed);
+            if hold {
+                crate::host::splash::update(finished, waiting, counts.misses > baseline.misses);
+            }
             // Before the queue's line, which it takes the place of.
             let checking = !quiet && WARMING_CACHE.load(Ordering::Relaxed) && drivercache::adaptive();
             let cache_line = cache_check.tick(checking, Instant::now());
@@ -4526,6 +4652,24 @@ mod tests {
     }
 
     #[test]
+    fn only_the_same_frames_inline_owner_gets_a_shared_grace_period() {
+        let p = Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None);
+        let normal = Duration::from_secs(1);
+        assert_eq!(shared_compile_limit(&p, 42, normal), normal);
+        assert_eq!(shared_compile_limit(&p, u64::MAX, normal), normal);
+        p.queue_state.store(REQUESTED, Ordering::Relaxed);
+        assert!(claim_for(&p, 42));
+        assert!(!claim_for(&p, 43));
+        assert_eq!(shared_compile_limit(&p, 43, normal), normal);
+        let limit = shared_compile_limit(&p, 42, normal);
+        assert_eq!(limit, Duration::from_secs(2));
+        let start = Instant::now();
+        let mut first = Some((42, start));
+        assert_eq!(frame_wait_left(&mut first, 42, start + Duration::from_millis(1362), limit), Duration::from_millis(638));
+        assert_eq!(frame_wait_left(&mut first, 42, start + limit, limit), Duration::ZERO);
+    }
+
+    #[test]
     fn world_wait_is_bounded_and_marks_slow() {
         let p = Arc::new(Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None));
         assert_eq!(worker_wait_limit(&p, false), Some(Duration::from_secs(1)));
@@ -5357,17 +5501,53 @@ mod tests {
         let records = || vec![replay_record(&material), replay_record(&base)];
         let empty = HashSet::new();
         let mut list = records();
-        select_lazy(&mut list, None, &empty, false);
+        select_lazy(&mut list, None, &empty, None);
         assert!(list.is_empty());
         let mut list = records();
-        select_lazy(&mut list, None, &empty, true);
+        let budget = CutBudget::new(&empty, &empty);
+        select_lazy(&mut list, None, &empty, Some(&budget));
         assert_eq!(list.len(), 1);
         let live = Pending::new(vec![mesh.clone()], Some(Arc::new(GraphicsState::default())));
         assert_eq!(list[0].key(), live.key());
         let mut list = records();
         let drawn = HashSet::from([list[0].key()]);
-        select_lazy(&mut list, Some((&drawn, &empty)), &empty, true);
+        select_lazy(&mut list, Some((&drawn, &empty)), &empty, Some(&budget));
         assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn slow_states_have_room_after_other_predictions_and_release_it_when_drawn() {
+        assert!(SLOW_STATES.windows(2).all(|pair| pair[0] < pair[1]));
+        let mut drawn = HashSet::new();
+        let empty = HashSet::new();
+        let budget = CutBudget::new(&drawn, &empty);
+        assert!(budget.missing.len() < CUT_LIMIT - 8);
+        assert_eq!(budget.missing.len(), SLOW_STATES.len());
+        let ordinary = budget.general_limit(CUT_LIMIT - 8);
+        assert_eq!(ordinary + budget.missing.len() + 8, CUT_LIMIT);
+        budget.general.store(ordinary + 8, Ordering::Relaxed);
+        for &key in SLOW_STATES {
+            assert_eq!(key.len(), 32);
+            assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+            let mut state = Pending::new(vec![test_shader("mesh", "0123456789abcdef")], None);
+            state.key = key.to_owned();
+            mark_prediction(&state, true, None, false);
+            assert_ne!(state.preload_tier(), TIER_PREDICTED);
+            mark_prediction(&state, true, Some(&budget), false);
+            mark_prediction(&state, true, Some(&budget), false);
+            assert_eq!(state.preload_tier(), TIER_PREDICTED);
+            drawn.insert(key.to_owned());
+            assert_eq!(CutBudget::new(&drawn, &empty).missing.len(), SLOW_STATES.len() - drawn.len());
+        }
+        assert_eq!(budget.total(), CUT_LIMIT);
+        let warm = CutBudget::new(&drawn, &empty);
+        let masked = HashSet::from([quad_key(SLOW_STATES[0])]);
+        let quads = HashSet::from([SLOW_STATES[1].to_owned()]);
+        let replay = CutBudget::new(&masked, &quads);
+        assert_eq!(replay.missing.len(), SLOW_STATES.len() - 2);
+        assert!(!replay.priority(SLOW_STATES[0]) && !replay.priority(SLOW_STATES[1]));
+        assert_eq!(warm.general_limit(CUT_LIMIT), CUT_LIMIT);
+        assert!(!warm.priority(SLOW_STATES[0]));
     }
 
     #[test]
@@ -5388,34 +5568,50 @@ mod tests {
     }
 
     #[test]
+    fn slow_world_pairs_are_exact_and_keep_the_shadow_reserve() {
+        assert!(cut_pair(("mesh", "94e556bd891ddd88"), ("pixel", "61221a3ae1846396")));
+        for &(mesh, pixel) in WORLD_STALLS {
+            let a = ("mesh", mesh);
+            let b = ("pixel", pixel);
+            assert_eq!(cut_limit([a, b].into_iter(), || false), CUT_LIMIT - 8);
+            assert!(cut_pair(b, a));
+            assert!(!cut_pair(("vertex", mesh), b));
+            for &(other, material) in WORLD_STALLS {
+                assert_eq!(cut_pair(a, ("pixel", material)), mesh == other);
+            }
+        }
+    }
+
+    #[test]
     fn lazy_transition_uses_one_base_slot_and_preserves_draw_history() {
         let mesh = || Arc::new(Pending::new(
             vec![test_shader("mesh", "308fb94acd6bff45")],
             Some(Arc::new(GraphicsState::default())),
         ));
-        let count = AtomicUsize::new(CUT_LIMIT - 1);
+        let budget = CutBudget::new(&HashSet::new(), &HashSet::new());
+        budget.general.store(budget.general_limit(CUT_LIMIT) - 1, Ordering::Relaxed);
         let p = mesh();
         assert_eq!(p.preload_tier(), TIER_NO_DEPTH_SHADOW);
         assert!(!preload_on_creation(true, false, p.preload_tier()));
-        mark_prediction(&p, true, false, false, &count);
-        mark_prediction(&p, false, true, false, &count);
+        mark_prediction(&p, true, None, false);
+        mark_prediction(&p, false, Some(&budget), false);
         assert_eq!(p.preload_tier(), TIER_NO_DEPTH_SHADOW);
         let other = Pending::new(vec![test_shader("mesh", "87558b78c7580ac2")], None);
-        mark_prediction(&other, true, true, false, &count);
+        mark_prediction(&other, true, Some(&budget), false);
         assert_ne!(other.preload_tier(), TIER_PREDICTED);
-        mark_prediction(&p, true, true, false, &count);
-        mark_prediction(&p, true, true, false, &count);
-        assert_eq!(count.load(Ordering::Relaxed), CUT_LIMIT);
+        mark_prediction(&p, true, Some(&budget), false);
+        mark_prediction(&p, true, Some(&budget), false);
+        assert_eq!(budget.total(), budget.general_limit(CUT_LIMIT));
         assert_eq!(p.preload_tier(), TIER_PREDICTED);
         assert!(preload_on_creation(true, false, p.preload_tier()));
         let excess = mesh();
-        mark_prediction(&excess, true, true, false, &count);
+        mark_prediction(&excess, true, Some(&budget), false);
         assert_ne!(excess.preload_tier(), TIER_PREDICTED);
         let quad = Pending::quad_of(&p);
-        mark_prediction(&quad, true, true, true, &AtomicUsize::new(0));
+        mark_prediction(&quad, true, Some(&budget), true);
         assert_eq!(quad.preload_tier(), TIER_NONE);
         p.mark_preload_drawn();
-        mark_prediction(&p, true, true, true, &AtomicUsize::new(0));
+        mark_prediction(&p, true, Some(&budget), true);
         assert_eq!(p.preload_tier(), TIER_DRAWN);
     }
 
@@ -5464,7 +5660,7 @@ mod tests {
     #[test]
     fn refused_sibling_remains_requestable_without_claiming_a_warm_blob() {
         let p = Arc::new(Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None));
-        mark_prediction(&p, true, false, true, &AtomicUsize::new(0));
+        mark_prediction(&p, true, None, true);
         let mut queue = Queue::new();
         assert_eq!(queue.push(&p, QUEUED), Some(true));
         assert_eq!(queue.preload_other.len(), 1);

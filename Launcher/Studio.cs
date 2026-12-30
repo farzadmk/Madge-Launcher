@@ -21,6 +21,8 @@ partial class Launcher {
         "0|upscaler_sharpener|Sharpening filter|SHARPENER|rcas|cas|nis",
         "0|upscaler_sharpening|Sharpness|SHARPENING|off|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1",
         "0|ray_reconstruction|Ray Reconstruction|RR|off|on",
+        "0|anisotropic_filtering|16× anisotropic filtering|ANISO_16|off|on",
+        "0|full_reflections|Full-detail reflections|FULL_REFLECTIONS|off|on",
         "1|resolution|Resolution|RESOLUTION|1280x720|1600x900|1920x1080|2560x1440|3840x2160",
         "1|display_mode|Window mode|DISPLAY_MODE|windowed|borderless",
         "1|frame_rate|Frame rate cap|FRAME_RATE|30|40|60|120",
@@ -33,6 +35,7 @@ partial class Launcher {
         "3|traffic_density|Traffic density|TRAFFIC_DENSITY|0%|10%|25%|40%|50%|65%|75%|85%|100%|125%|150%",
         "3|first_person|First person|FIRST_PERSON|off|on|vehicles",
         "3|dark_edges|Dark edges|DARK_EDGES|off|on",
+        "5|shader_preload|Shader preparation||previously used|full",
         "5|reflex|NVIDIA Reflex|REFLEX|off|on|boost",
         "5|frame_pacing|Smooth frame pacing|FRAME_PACING|off|on",
         "5|texture_sharpness|Texture sharpness|SECONDARY_MIP_BIAS|sharp|soft|off",
@@ -102,6 +105,16 @@ partial class Launcher {
     void ApplyProfile(ProcessStartInfo cmd){
         foreach(var spec in Options)if(spec[3]!="" && Overrides.ContainsKey(spec[1]))
             cmd.EnvironmentVariables["LARP_"+spec[3]]=Overrides[spec[1]];
+        if(Overrides.ContainsKey("shader_preload"))
+            ShaderPreparation(cmd,Overrides["shader_preload"]=="previously used");
+    }
+    static void ShaderPreparation(ProcessStartInfo cmd,bool selective){
+        var env=cmd.EnvironmentVariables;
+        env["LARP_LAZY_PIPELINES"]=selective?"1":"0";
+        env["LARP_LAZY_DRAWN_REPLAY"]=selective?"1":"0";
+        if(selective)env["LARP_CUT_PSO_PRELOAD"]="1";
+        // On first use, wait for a missing world shader instead of skipping its draw.
+        if(selective)env["LARP_WAIT_PIPELINES"]="1";
     }
     void SetMode(int n){
         if(child!=null)return;
@@ -114,11 +127,13 @@ partial class Launcher {
         if(value=="auto")Overrides.Remove(key);else Overrides[key]=value;
         Persist();Studio();
     }
-    static readonly string[] PresetKeys={"upscaler","upscaler_mode","texture_detail","draw_scale","crowd_density","traffic_density"};
+    static readonly string[] PresetKeys={"upscaler","upscaler_mode","texture_detail","draw_scale","crowd_density","traffic_density",
+        "anisotropic_filtering","full_reflections"};
     string[] Preset(int n){
         string density=new[]{"40%","50%","75%","100%"}[n];
         return new[]{SupportsDlss()?"dlss":"fsr",new[]{"performance","balanced","quality","quality"}[n],
-            n==0?"1 level down":"full",new[]{"50%","70%","80%","100%"}[n],density,density};
+            n==0?"1 level down":"full",new[]{"50%","70%","80%","100%"}[n],density,density,
+            n>=2?"on":"off",n==3?"on":"off"};
     }
     void UsePreset(int n){
         custom=n==4;
@@ -134,6 +149,9 @@ partial class Launcher {
     void Row(Panel body,string[] spec){
         string key=spec[1],v=Value(key);
         var line=new Grid{Height=45};
+        if(key=="anisotropic_filtering")line.ToolTip="Sharpens roads and walls at shallow angles. Changing this can recompile some shaders.";
+        if(key=="full_reflections")line.ToolTip="Forces full detail on ray-traced reflections. Turn off to use the console preset and reduce GPU work.";
+        if(key=="frame_pacing")line.ToolTip="Evens out frames below the cap. This may add some input delay.";
         line.Children.Add(Label((Overrides.ContainsKey(key)?"•  ":"")+spec[2],15,Overrides.ContainsKey(key)?Accent:White));
         if(key=="console"){
             var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,0,0)};
@@ -183,9 +201,9 @@ partial class Launcher {
         Cards(chosen);
         MemoryView();
         Get<TextBlock>("SummaryTitle").Text=PresetNames[chosen];
-        Get<TextBlock>("Subtitle").Text=new[]{"Prioritize frame rate.","Reduce draw distance and crowds.","A mix of detail and speed.","Full texture and world detail.","Your mix of settings below."}[chosen];
+        Get<TextBlock>("Subtitle").Text=new[]{"Prioritize frame rate.","Full textures, fewer crowds.","16× filtering, standard reflections.","16× filtering, full reflections.","Your mix of settings below."}[chosen];
         var summary=Get<StackPanel>("Summary");summary.Children.Clear();
-        foreach(var key in PresetKeys.Skip(1)){
+        foreach(var key in PresetKeys.Skip(1).Take(5)){
             var line=new Grid{Height=25};line.Children.Add(Label(Options.First(s=>s[1]==key)[2],14,Dim));
             var v=Label(Format(Value(key)),14,White);v.HorizontalAlignment=HorizontalAlignment.Right;line.Children.Add(v);summary.Children.Add(line);
         }
@@ -211,6 +229,7 @@ partial class Launcher {
             }
             foreach(var spec in Options.Where(s=>s[2].IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0 && (!changedOnly||Overrides.ContainsKey(s[1]))))Row(rows,spec);
             if(!changedOnly && "shader cache folder location storage pipelines".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)CacheRow(rows);
+            if(!changedOnly && "4k benchmark reference performance test".IndexOf(search,StringComparison.OrdinalIgnoreCase)>=0)BenchmarkRow(rows);
             if(rows.Children.Count==0)Info(rows,"No matching settings","Try a different search or select a tab above.");
         }else if(section==2){
             Info(rows,"Meditation • Madge with TrueKeys","After sitting down, use WASD for the left circle. Hold U and move the mouse to position the right circle. Release U to recenter it.");
@@ -230,8 +249,15 @@ partial class Launcher {
             var profileNote=Label("Profile "+(profile+1)+" is saved locally and applied at launch.",14,Dim);
             profileNote.ToolTip="Reset a section to use the game’s saved values. Performance mode overrides scaling with Balanced.";rows.Children.Add(profileNote);
         }else{
+            if(section==5)BenchmarkRow(rows);
             foreach(var spec in Options.Where(s=>s[0]==section.ToString())){
                 Row(rows,spec);
+                if(spec[1]=="shader_preload"){
+                    var hint=Label("Previously used starts faster but can pause in new areas. Full prepares all known pipelines before play and takes longer to start.",13,Dim);
+                    hint.TextWrapping=TextWrapping.Wrap;
+                    hint.Margin=new Thickness(0,0,0,10);
+                    rows.Children.Add(hint);
+                }
                 if(spec[1]=="console"){var sub=Label("IMAGE QUALITY",11,Dim);sub.FontWeight=FontWeights.Bold;sub.Height=34;sub.Padding=new Thickness(0,10,0,0);rows.Children.Add(sub);}
             }
         }
@@ -242,7 +268,7 @@ partial class Launcher {
         Gpu();
         Click("Settings",()=>SelectTab(0));
         Click("Max",delegate{w.WindowState=w.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;});
-        Click("System",delegate{RefreshGpu();Studio();MessageBox.Show(w,gpu+"\nVRAM    "+Get<TextBlock>("Memory").Text+"\n"+Environment.ProcessorCount+" logical processors\n"+Environment.OSVersion.VersionString+"\n\nMadge Launcher   •   Windows x64\nBased on VODKA Continued 1.1.3 by skuza and contributors.",Title);});
+        Click("System",delegate{RefreshGpu();Studio();MessageBox.Show(w,gpu+"\nVRAM    "+Get<TextBlock>("Memory").Text+"\n"+Environment.ProcessorCount+" logical processors\n"+Environment.OSVersion.VersionString+"\n\nMadge Launcher   •   Windows x64\nBased on VODKA Continued by ClemEsBot1 and VODKA by skuza and contributors.",Title);});
         Click("Profile",()=>Menu(Get<Button>("Profile"),new[]{"Profile 1","Profile 2","Profile 3"},i=>{profile=i;custom=false;Persist();Studio();},profile));
         Click("Mode",()=>Menu(Get<Button>("Mode"),Modes,SetMode,mode));
         Click("Arrow",()=>Menu(Get<Button>("Arrow"),Modes,SetMode,mode));

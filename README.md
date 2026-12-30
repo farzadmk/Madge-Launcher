@@ -4,6 +4,12 @@ A Windows x64 launcher based on VODKA Continued. The ZIP includes the runtime. Y
 
 [Download the Windows ZIP](https://github.com/farzadmk/Madge-Launcher/releases/latest/download/Madge-Launcher-Windows-x64.zip) · [Release history](https://github.com/farzadmk/Madge-Launcher/releases) · [Launcher preview](docs/customize.png)
 
+## What's new in 1.6.3
+
+The launcher shows shader progress before opening the game window. Under **Advanced**, choose **Previously used** to prioritize shaders from earlier sessions and known slow first uses. Select **Test DLSS** or **Test FSR** for the 4K benchmark. **Balanced** enables 16× filtering. **Quality** also enables full-detail reflections.
+
+An RTX 4060 8 GB averaged **15.89 FPS** over 994 frames in a local DLSS Quality stress test with selected pipeline history removed. One first-use frame took **393 ms**. New areas can still stutter. See the [release notes](https://github.com/farzadmk/Madge-Launcher/releases/tag/v1.6.3) for test conditions.
+
 ## 4K performance test · Madge v1.6.2
 
 **GeForce RTX 4060 8 GB** · Core i7-13700 · 32 GB RAM · Windows 11 Pro

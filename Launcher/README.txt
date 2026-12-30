@@ -1,4 +1,4 @@
-MADGE LAUNCHER 1.6.2   /   Windows x64
+MADGE LAUNCHER 1.6.3   /   Windows x64
 
 Extract the ZIP to a writable folder and open Madge Launcher.exe. Use a PC with .NET Framework 4.8, WPF and an x86-64-v3 compatible processor. Madge unpacks its built-in runtime, shaders and graphics libraries into Runtime\1.4 on first launch. Allow about 350 MiB of free space for this step, plus space for the game cache. No separate runtime selection, admin access or download is required. Madge verifies these files on startup and restores missing or damaged components.
 
@@ -16,6 +16,18 @@ Choose an accent, base color and background in Customize. The picture menu also 
 
 Settings
 The five graphics choices include four presets and manual adjustments. Profiles store launcher overrides and apply them to the child process. Auto removes an override. Reset section restores the values saved in the game. A launcher override can lock that setting in F10. Settings in an existing game data folder are never copied into this package.
+
+4K benchmark
+Select Advanced > Test DLSS (supported RTX cards) or Test FSR. This uses the main executable, Series X, hardware ray tracing, Quality upscaling from 2560x1440 to 3840x2160, full textures, 100% draw distance, pedestrians and traffic, and no frame generation. Runtime mods are off. Game folder plug-ins and normal autosaves still apply. The test leaves your launcher profile unchanged.
+
+Play the same route each time. The window title shows a 30-second warm-up and a 60-second capture. Avoid pausing or opening menus. Close the game once capture completes. Madge shows the results and writes a local text file under Benchmarks. The 1% low is calculated from the mean duration of the slowest 1% of frames. No scores or logs are uploaded.
+
+Shader preparation
+The startup window shows completed pipelines and the current queue total. The game opens when that queue clears. Select Show game or press Esc to reveal it earlier. The loader reads xbs_splash.png or a matching logo in the selected game folder. Missing artwork falls back to the Madge logo.
+
+Balanced uses 16× anisotropic filtering for clearer angled surfaces. Quality also requests full-detail reflections, which can cost GPU time. Performance and Max FPS use the standard filtering and reflection settings. You can adjust both under Graphics. Changing filtering can cause some pipelines to rebuild.
+
+In Advanced, Previously used prioritizes pipelines from earlier play and important cutscenes. It waits for missing shaders as you play, which can cause a pause the first time you enter an area. Full queues the entire known list at startup. Auto uses the runtime default. The 4K benchmark uses Previously used.
 
 Shader cache folder
 Go to Launcher > Shader cache folder > Change. Enter a full path or browse to a folder, then select Save folder. Choosing a drive creates a MadgeCache folder on it. Madge checks the folder before saving and at launch. Select Use default and Save folder to restore the previous default.
@@ -37,5 +49,5 @@ The updated Madge runtime with TrueKeys supports WASD for the left circle and U 
 Share only the original ZIP. The launcher creates Madge.local.ini and Madge-check.log on your machine. Those files may contain personal paths. This package excludes game files, mods, player profiles, VRAM history and saves. Your picture paths and colors are stored in Madge.theme.ini and stay local.
 
 Source and credits
-Use .\Source\Build.ps1 -ReuseBundle in PowerShell on a trusted extracted copy to rebuild the launcher UI. Madge-Source.zip contains the runtime and launcher sources plus build instructions. See the licenses directory and the notices in the extracted runtime folders for dependency credits. Graphics presets are adapted from Vodka Continued 1.1.3, based on the VODKA project by skuza and contributors. Upstream project by ClemEsBot1 and the VODKA contributors.
+Use .\Source\Build.ps1 -ReuseBundle in PowerShell on a trusted extracted copy to rebuild the launcher UI. Madge-Source.zip contains the runtime and launcher sources plus build instructions. See the licenses directory and the notices in the extracted runtime folders for dependency credits. Graphics presets are adapted from Vodka Continued, based on the VODKA project by skuza and contributors. Upstream project by ClemEsBot1 and the VODKA contributors.
 Madge is an independent fork. Madge includes a WPF launcher, portable setup, profiles, illustrated presets and a VRAM estimate adapted from the upstream launcher model. Distributed under GPL-3.0-or-later. See LICENSE.
