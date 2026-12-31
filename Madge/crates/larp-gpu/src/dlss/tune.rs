@@ -8,6 +8,9 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+// The first seconds of world rendering still show mostly loading scenery.
+// Let streaming settle before collecting a consecutive one-second sample set.
+const WARMUP: usize = 30;
 const WINDOW: usize = 24;
 
 fn target(value: Option<&str>, benchmark: bool) -> Option<u32> {
@@ -54,6 +57,7 @@ fn persist(dir: &Path, key: &str, choice: &str) -> io::Result<()> {
 
 #[derive(Default)]
 struct Tuner {
+    warmed: usize,
     ratios: [f64; WINDOW],
     count: usize,
     slow: usize,
@@ -98,6 +102,10 @@ impl Tuner {
             return None;
         }
         self.selected = Some(selection);
+        if self.warmed < WARMUP {
+            self.warmed += 1;
+            return None;
+        }
         self.ratios[self.count] = fraction;
         self.count += 1;
         if busy >= 92. && fraction < 0.93 {
@@ -142,7 +150,7 @@ pub(crate) fn sample(fps: f64, busy: f64, draws: f64, seconds: f64) {
         && crate::pipeline::making() == 0
         && !crate::rr::menu();
     if let Some(choice) = tuner.observe(selected, fps / goal, busy, valid) {
-        let median_fps = goal * (tuner.ratios[11] + tuner.ratios[12]) * 0.5;
+        let median_fps = goal * (tuner.ratios[WINDOW / 2 - 1] + tuner.ratios[WINDOW / 2]) * 0.5;
         tracing::info!(
             goal,
             median_fps,
@@ -186,7 +194,7 @@ mod tests {
             (99., 0.99, "keep"),
         ] {
             let mut t = Tuner::default();
-            for _ in 0..16 {
+            for _ in 0..WARMUP + 16 {
                 assert_eq!(t.observe(Q, 0.5, 98., true), None);
             }
             assert_eq!(t.observe(Q, 0.5, 98., false), None);
@@ -196,6 +204,19 @@ mod tests {
             assert_eq!(t.observe(Q, 0.2, 100., true), Some(expected));
             assert_eq!(t.observe(Q, ratio, busy, true), None);
         }
+    }
+    #[test]
+    fn skip_loading_scenery_before_picking_a_mode() {
+        let mut t = Tuner::default();
+        for _ in 0..WARMUP {
+            assert_eq!(t.observe(Q, 23. / 30., 98., true), None);
+            assert_eq!(t.observe(Q, 1., 0., false), None);
+        }
+        assert_eq!((t.count, t.slow), (0, 0));
+        for _ in 0..WINDOW - 1 {
+            assert_eq!(t.observe(Q, 16. / 30., 98., true), None);
+        }
+        assert_eq!(t.observe(Q, 16. / 30., 98., true), Some("performance"));
     }
     #[test]
     fn respects_floor_and_manual_overrides() {

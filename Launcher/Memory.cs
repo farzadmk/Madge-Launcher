@@ -63,11 +63,12 @@ partial class Launcher {
         }
         return width+"x"+height;
     }
-    int EstimateMiB(){
+    int EstimateMiB(string scale=null){
         var m=model;
         bool x=Value("console")=="series-x";
         int tier=BudgetMiB()<m.split?0:1;
-        string up=Value("upscaler"),scale=Value("upscaler_mode");
+        string up=Value("upscaler");
+        if(scale==null)scale=LaunchScale(TunedMode());
         bool enabled=up!="off",dlss=SupportsDlss() && (up=="dlss" || up=="auto");
         var dimensions=OutputResolution().Split('x');
         int width=Int32.Parse(dimensions[0]),height=Int32.Parse(dimensions[1]);
@@ -105,12 +106,12 @@ partial class Launcher {
         }
         return baseCost+output+render+effects;
     }
-    void MemoryView(){
+    void MemoryView(string scale=null){
         bool legacy;
-        var run=FindRun(out legacy);
-        int cost=EstimateMiB(),budget=BudgetMiB();
+        if(scale==null)scale=LaunchScale(TunedMode());
+        var run=FindRun(scale,out legacy);
+        int cost=run==null?EstimateMiB(scale):run.peakUsedMb,budget=BudgetMiB();
         if(run!=null){
-            cost=run.peakUsedMb;
             budget=run.medianBudgetMb;
         }
         // Keep the safety signal from a session in which the pager had to evict.

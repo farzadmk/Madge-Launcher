@@ -1966,7 +1966,7 @@ fn predictions() -> Predictions {
 // working set and never manufacture quad history from a prediction.
 const CUT_LIMIT: usize = 64;
 const SIBLING_LIMIT: usize = 128;
-// Exact graphics states with first-use waits >= 500 ms or recurring stalls
+// Exact graphics states with first-use waits >= 100 ms or recurring stalls
 // across multiple 1440p -> 4K runs. A key covers all stages and state. Keep
 // sorted. The same material can have many cheap states we shouldn't keep.
 const SLOW_STATES: &[&str] = &[
@@ -1975,16 +1975,23 @@ const SLOW_STATES: &[&str] = &[
     "1099b3360697bf75103842fb0b77867d", // 569 ms
     "11a888676429dad9e770512567d265bd", // 381, 54, 95 ms
     "161f3d88686660bfa54222426e67f9a3", // 689 ms
+    "180c5a714d70f1dbd21216627f10eb2d", // 104 ms
     "1a0b05c5d6bca819db5e177aaa1fb5e9", // 494, 69 ms
     "1d6f0236acbd13eb5b5382b41baf35c6", // 786 ms
+    "1dd63936ac4faf11f6cfa011dc920fad", // 255 ms
     "23208ba8430de19ee6d47dfa5037a01b", // 693 ms
+    "292cd972aca65d717889ea7b121e292e", // 204 ms
     "2f26e858b35ae4858bffd6de78336800", // 132, 110 ms
     "339b0d7c39ac6b2218b08dcff614272d", // 791 ms
     "3b1ced4e81c9de2afbab25dbc892416f", // 581 ms
     "3ca7a764c2789643866fff223e5fddb2", // 519 ms
     "4e7c23423759549183fa5a83d3e1c1f2", // 561 ms
+    "514d80c01fd2f063d6c8184707e26889", // 135 ms
+    "551ad7147452f6e4b4696f7d6f263248", // 571 ms
     "5c1f1b56f8c00ae29ebc8d339a406989", // 122, 334 ms
+    "654fcff2c6687dfab5edf35e4387136b", // 316 ms
     "67100f46fae74baea335f028997f6c9c", // 891 ms
+    "674e1ad2132de5632e18c23f5d35e26c", // 903 ms
     "6a213cfbd3ae2e6e8d4bb5483f5ccf8b", // 706 ms
     "6d07d7b60e483e970e58e35a6668cc41", // 770 ms
     "759f5d42886d8d2021382b3280f6b598", // 721 ms
@@ -1992,11 +1999,17 @@ const SLOW_STATES: &[&str] = &[
     "7dac7235b8cfd2ad179bb6df0ed74fab", // 1362 ms
     "84a3e3f070b2efd26e665f47f58fbdb3", // 801 ms
     "9a3efed8e53b77c91a44bf164423ec36", // 662 ms
+    "9b2b61f1bffc491f29c4622eb04e9c66", // 606 ms
+    "9ed64abff0a97307c43e98aeb5718a29", // 341 ms
+    "bc9a4a962a2c63e68419b3fdbf86150f", // 635 ms
     "bdfff12c33737a0dfe1384bfff11a78d", // 508 ms
+    "c624fe4e0ade5674098980e35a4a5d32", // 977 ms
     "d05ebd89f28c7537fc2bfa7fde8e1506", // 682 ms
     "dc3168f6a590d1a77962fdd5160731b7", // 566 ms
     "dc7c3d59844a178721b892f16ccd64f8", // 521 ms
     "e4031d21216512c5f6e3ca3b4ec0ad31", // 579 ms
+    "fb72ec90c2a7a04351a821c381ade6cd", // 309 ms
+    "ff16511219095dd434942aded39ddb50", // 104 ms
 ];
 
 // The title and the list race to enqueue states. A single first-come counter

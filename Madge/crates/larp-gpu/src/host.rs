@@ -4347,7 +4347,7 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
 /// Use the launcher's high-performance ordering. Older DXGI and some
 /// Wine versions only provide EnumAdapters1, in display order. Prefer
 /// dedicated memory there, and keep a usable UMA device as a fallback.
-fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
+fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, DXGI_ADAPTER_DESC1)>, DeviceFailure> {
     // SAFETY: each interface and descriptor is returned by this factory.
     let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))? };
     let preferred = factory.cast::<IDXGIFactory6>().ok();
@@ -4373,8 +4373,12 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
         adapters.sort_by_key(|(_, desc)| std::cmp::Reverse(desc.DedicatedVideoMemory));
     }
 
+    Ok(adapters)
+}
+
+fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
     let mut last_error = None;
-    let usable = adapters.into_iter().filter_map(|(adapter, desc)| {
+    let usable = hardware_adapters()?.into_iter().filter_map(|(adapter, desc)| {
         match checked_device(&adapter, desc.VendorId, usage) {
             Ok((device, integrated)) => Some(((device, adapter, desc), integrated)),
             Err(error) => {
@@ -4388,6 +4392,77 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
     prefer_discrete(usable).ok_or_else(|| {
         last_error.unwrap_or_else(|| windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "no D3D12 hardware adapter").into())
     })
+}
+
+fn graphics_summary(sm: Option<bool>, barriers: bool, mesh: Option<bool>, rt: Option<bool>) -> &'static str {
+    if sm == Some(false) || !barriers {
+        "Startup requirements failed. Check the driver and GPU."
+    } else if sm.is_none() || mesh.is_none() {
+        "Some graphics features could not be checked."
+    } else if mesh == Some(false) {
+        "Missing mesh shaders. Parts of the world may be invisible."
+    } else if rt == Some(false) {
+        "Base checks passed. Hardware ray tracing is unavailable."
+    } else {
+        "Base graphics checks passed."
+    }
+}
+
+#[test]
+fn graphics_report_distinguishes_startup_from_rendering() {
+    let yes = Some(true);
+    let no = Some(false);
+    assert!(graphics_summary(no, true, yes, yes).contains("failed"));
+    assert!(graphics_summary(yes, false, yes, yes).contains("failed"));
+    assert!(graphics_summary(yes, true, no, no).contains("invisible"));
+    assert!(graphics_summary(yes, true, None, yes).contains("could not"));
+    assert!(graphics_summary(yes, true, yes, no).contains("unavailable"));
+    assert_eq!(graphics_summary(yes, true, yes, yes), "Base graphics checks passed.");
+}
+
+/// Use the packaged D3D12 SDK without starting the title or changing driver profiles.
+pub fn graphics_report() -> String {
+    let adapters = match hardware_adapters() {
+        Ok(list) if !list.is_empty() => list,
+        Ok(_) => return "No hardware graphics adapter found.".into(),
+        Err(e) => return e.startup_message(),
+    };
+    let label = |value| match value {
+        Some(true) => "Yes",
+        Some(false) => "No",
+        None => "Unknown",
+    };
+    let mut reports = Vec::new();
+    for (adapter, desc) in adapters {
+        let name = String::from_utf16_lossy(&desc.Description);
+        let name = name.trim_end_matches('\0');
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: live DXGI adapter, with an output slot of the requested type.
+        let result = unsafe { D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device) };
+        let Some(device) = result.ok().and(device) else {
+            reports.push(format!("{name}\nCould not create a Direct3D 12 device at feature level 12.0."));
+            continue;
+        };
+        let mut model = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
+        let mut opts = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+        let mut mesh = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+        // SAFETY: each query writes a matching feature structure with its own size.
+        let (sm, rt, ms) = unsafe {
+            let sm = device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut model).cast(), size_of_val(&model) as u32);
+            let rt = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut opts).cast(), size_of_val(&opts) as u32);
+            let ms = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, (&raw mut mesh).cast(), size_of_val(&mesh) as u32);
+            (sm.ok().map(|_| model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0),
+             rt.ok().map(|_| opts.RaytracingTier.0 >= D3D12_RAYTRACING_TIER_1_1.0),
+             ms.ok().map(|_| mesh.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED))
+        };
+        let barriers = enhanced_barriers(&device).is_ok();
+        reports.push(format!(
+            "{name}  ({} MiB dedicated)\n{}\nShader Model 6.6: {}     Enhanced barriers: {}\nMesh shaders: {}     Ray tracing 1.1: {}",
+            desc.DedicatedVideoMemory >> 20, graphics_summary(sm, barriers, ms, rt),
+            label(sm), label(Some(barriers)), label(ms), label(rt)
+        ));
+    }
+    reports.join("\n\n")
 }
 
 /// Keep the first usable integrated GPU only if no discrete one works.

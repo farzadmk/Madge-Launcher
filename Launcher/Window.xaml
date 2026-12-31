@@ -196,6 +196,40 @@
     <UniformGrid Name="Modes" Visibility="Collapsed"><RadioButton/><RadioButton/><RadioButton/></UniformGrid>
    </Grid>
   </Border>
+  <Grid Name="SystemPanel" Panel.ZIndex="4" Visibility="Collapsed" Grid.Row="1" Grid.RowSpan="2" Background="#DE070C14">
+   <Border Width="772" CornerRadius="18" Background="#101925" BorderBrush="#314359" BorderThickness="1" Padding="28,24" VerticalAlignment="Center">
+    <StackPanel>
+     <DockPanel>
+      <Button Name="CloseSystem" DockPanel.Dock="Right" Width="38" Height="36" Background="#203045" Content="✕" ToolTip="Close (Esc)" />
+      <TextBlock Text="System check" FontSize="26" FontWeight="Bold" VerticalAlignment="Center"/>
+     </DockPanel>
+     <TextBlock Text="Each GPU is checked separately. Only the GPU running the game needs to pass." Foreground="#A6B8CE" Margin="0,4,0,10"/>
+     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="284">
+      <StackPanel Name="GpuCards"/>
+     </ScrollViewer>
+     <TextBlock Name="GpuReport" Visibility="Collapsed"/>
+     <UniformGrid Columns="2" Margin="0,14,0,18">
+      <Border Background="#192637" CornerRadius="12" Padding="18,15" Margin="0,0,7,0">
+       <StackPanel>
+        <TextBlock FontSize="12" Foreground="#A6B8CE" Text="SYSTEM"/>
+        <TextBlock Name="ComputerReport" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="22"/>
+       </StackPanel>
+      </Border>
+      <Border Background="#192637" CornerRadius="12" Padding="18,15" Margin="7,0,0,0">
+       <StackPanel>
+        <TextBlock FontSize="12" Foreground="#A6B8CE" Text="MODDED MODE"/>
+        <TextBlock Name="ModReport" TextWrapping="Wrap" Margin="0,6,0,0" LineHeight="22"/>
+       </StackPanel>
+      </Border>
+     </UniformGrid>
+     <DockPanel>
+      <Button Name="CopySystem" DockPanel.Dock="Right" Background="{DynamicResource Mint}" Foreground="#06202A" Content="Copy report" Width="132" Height="39"/>
+      <Button Name="ShowScripts" DockPanel.Dock="Right" Background="#23354B" Margin="0,0,10,0" Width="136" Content="Open scripts"/>
+      <TextBlock Foreground="#A6B8CE" FontSize="12" VerticalAlignment="Center" Text="Madge • Based on VODKA Continued and VODKA"/>
+     </DockPanel>
+    </StackPanel>
+   </Border>
+  </Grid>
   <Grid Name="Paths" Visibility="Collapsed" Grid.Row="1" Grid.RowSpan="2" Background="#0C131F">
    <StackPanel Margin="126,88">
     <TextBlock FontSize="26" FontWeight="Bold">Set up Madge</TextBlock>
@@ -209,6 +243,7 @@
     <TextBlock Foreground="#A6B8C9" Margin="0,7,0,0" FontSize="13">Leave blank to use the default data folder. Your paths stay on this PC.</TextBlock>
    </StackPanel>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,126,102">
+    <Button Name="SetupSystem" Background="#22354A" Width="154" Height="40" Margin="0,0,12,0">Check GPU</Button>
     <Button Name="Cancel" Width="100" Height="40">Cancel</Button>
     <Button Name="Save" Width="148" Height="40" Background="{DynamicResource Mint}" Foreground="#081919" FontWeight="Bold">Save paths</Button>
    </StackPanel>

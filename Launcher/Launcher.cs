@@ -16,7 +16,7 @@ using System.Collections.Generic;
 
 [assembly: AssemblyTitle("Madge Launcher")]
 [assembly: AssemblyProduct("Madge")]
-[assembly: AssemblyVersion("1.6.4.0")]
+[assembly: AssemblyVersion("1.6.5.0")]
 
 partial class Launcher {
     const string Title="Madge Launcher";
@@ -37,6 +37,8 @@ partial class Launcher {
     // Keep the existing local data, bindings and plug-in layout on upgrades.
     string Root=Home;
     string modRunner;
+    string outdatedRunner;
+    string savedModPath="";
     string Data {get{return paths[2]==""?Path.Combine(Root,"data"):paths[2];}}
     string Game {get{return mode!=2 && paths[1]!=""?paths[1]:paths[0];}}
     string Runner {get{return mode!=2 && paths[1]!="" && modRunner!=null?modRunner:BuiltIn;}}
@@ -48,7 +50,9 @@ partial class Launcher {
         // The local VISE loader needs to be next to the executable. Only use
         // a staged copy that is byte-identical to the embedded release.
         string local=Path.Combine(Root,"Modded","madge.exe");
-        modRunner=paths[1]!="" && File.Exists(local) && Digest(local)==runtimeHash?local:null;
+        bool staged=paths[1]!="" && File.Exists(local);
+        modRunner=staged && Digest(local)==runtimeHash?local:null;
+        outdatedRunner=staged && modRunner==null && File.Exists(Path.Combine(Root,"Modded","vise-bundle.json"))?local:null;
     }
     bool TrueKeys {get{return Game!="" && File.Exists(Path.Combine(Path.GetDirectoryName(Game),"truekeys.ini"));}}
     string Bindings {get{return TrueKeys?Path.Combine(Path.GetDirectoryName(Game),"bindings.ini"):Path.Combine(Root,"bindings.ini");}}
@@ -86,6 +90,7 @@ partial class Launcher {
             for(int i=0;i<Fields.Length;i++){
                 try{paths[i]=Full(Setting(lines,Fields[i]));}catch(ArgumentException){paths[i]="";}catch(NotSupportedException){paths[i]="";}
             }
+            savedModPath=Setting(lines,"ModGame");
             cacheOverride=Setting(lines,"ShaderCache");
             resolutionOverride=Setting(lines,"Resolution"); ReadProfiles(lines);
             int saved=Array.IndexOf(Modes,Setting(lines,"Mode"));
@@ -94,13 +99,27 @@ partial class Launcher {
         if(paths[0]=="")paths[0]=new[]{GameName,@"game\"+GameName}.Select(Full).FirstOrDefault(File.Exists)??"";
         LocateLocalFiles();
     }
+    // Another installer may have updated ModGame while this window was open.
+    // Never save a stale profile over that change or start the wrong runner.
+    void RefreshModPath(){
+        if(!File.Exists(Config))return;
+        string[] lines=File.ReadAllLines(Config);
+        string current=Setting(lines,"ModGame");
+        if(current==savedModPath)return;
+        string next=Full(current);
+        paths[1]=next;
+        LocateLocalFiles();
+        savedModPath=current;
+    }
     void Write(string[] selected,string cache=null){
+        if(selected==paths)RefreshModPath();
         var lines=Fields.Select((key,i)=>key+"="+Portable(selected[i])).Concat(new[]{"Mode="+Modes[mode],"Resolution="+resolutionOverride}).Concat(ProfileLines());
         string location=cache??cacheOverride;
         if(location!="")lines=lines.Concat(new[]{"ShaderCache="+location});
         string tmp=Config+"."+Guid.NewGuid().ToString("N")+".tmp";
         File.WriteAllLines(tmp,lines);
         if(File.Exists(Config))File.Replace(tmp,Config,null);else File.Move(tmp,Config);
+        savedModPath=Portable(selected[1]);
     }
     void Setup(bool show){
         Get<StackPanel>("Tools").IsEnabled=!show;
@@ -208,11 +227,29 @@ partial class Launcher {
         if(e.Data==null)return;
         lock(log){if(log.Count==180)log.Dequeue();log.Enqueue(e.Data.Substring(0,Math.Min(2048,e.Data.Length)));}
     }
+    bool RefreshModRunner(){
+        if(outdatedRunner==null)return true;
+        string local=outdatedRunner;
+        if(MessageBox.Show(w,"The VISE runner differs from the built-in version. Replace it with a verified copy? Madge will keep the old file as a backup. Your mods and scripts stay in place.\n\n"+local,
+            "Update modded runner",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
+        CheckDirectory(Path.GetDirectoryName(local));
+        if((File.GetAttributes(local)&FileAttributes.ReparsePoint)!=0)throw new IOException("Unexpected linked modded runner.");
+        string tmp=local+"."+Guid.NewGuid().ToString("N")+".part";
+        try{
+            File.Copy(BuiltIn,tmp);
+            if(Digest(tmp)!=runtimeHash)throw new IOException("Restart Madge to restore its built-in files.");
+            File.Replace(tmp,local,local+"."+Guid.NewGuid().ToString("N")+".previous");
+        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        LocateLocalFiles();
+        return modRunner==local;
+    }
     void Launch(bool check,string reference=null){
         if(child!=null || installing)return;
         bool bench=reference!=null;
+        if(!bench && mode!=2)RefreshModPath();
         if(Validate(paths,!bench && mode!=2)!=null){Setup(true);return;}
         if(Running()){Error("A runtime is already open. Close it before starting another session.");return;}
+        if(!bench && mode!=2 && !RefreshModRunner())return;
         string runtime=bench?BuiltIn:Runner;
         if(!File.Exists(runtime) || Digest(runtime)!=runtimeHash){Error("Restart Madge to restore its built-in files.");return;}
         try{CheckCache(CacheFolder);}
@@ -328,6 +365,14 @@ partial class Launcher {
         if(w.FindName("Version")!=null || w.FindName("Status")==null)return 124;
         if(Fields.Length!=3 || !File.Exists(BuiltIn) || w.FindName("RuntimePath")!=null || w.FindName("PickRuntime")!=null)return 24;
         if(setup){
+            FillSystem();
+            DrawGpuCards(CheckGraphics());
+            SystemPanel(true);
+            Preview("system-check.png");
+            File.WriteAllText(Full("system-check.txt"),SystemReport());
+            if(SystemReport().Contains(Home))return 125;
+            SystemPanel(false);
+            Setup(true);
             if(!TestReference())return 117;
             var oldGpu=gpu;var oldNvidia=nvidia;var oldAmd=amd;var oldTotal=totalMiB;
             try{
@@ -381,6 +426,31 @@ partial class Launcher {
                 if(Command(false).EnvironmentVariables["LARP_ANISO_16"]!="on" ||
                    Command(false).EnvironmentVariables["LARP_FULL_REFLECTIONS"]!="off")return 123;
                 if(Get<TextBlock>("Source").Text!="Recorded VRAM" || Get<Border>("Meter").Width!=205.5)return 88;
+                // A target can change the next launch without changing the saved preset.
+                var originalCache=cacheOverride;
+                var isolated=Path.Combine(Home,".tune-test-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(isolated);
+                try{
+                    cacheOverride=isolated;
+                    Overrides["fps_target"]="30";
+                    var key=TuningKey();
+                    var path=Path.Combine(isolated,"madge-gpu-"+key+".hint");
+                    int original=EstimateMiB();
+                    File.WriteAllText(path,"performance");
+                    Summary();
+                    if(Get<TextBlock>("Source").Text!="Estimated VRAM" || EstimateMiB()>=original ||
+                       Value("upscaler_mode")!="quality" || Command(false).EnvironmentVariables["LARP_UPSCALER_SCALE"]!="performance")return 131;
+                    obs.upscalerMode="performance";MemoryView();
+                    if(Get<TextBlock>("Source").Text!="Recorded VRAM")return 132;
+                    obs.upscalerMode="quality";
+                    File.WriteAllText(path,"keep");MemoryView();
+                    if(Get<TextBlock>("Source").Text!="Recorded VRAM" || EstimateMiB()!=original)return 133;
+                    Remeasure(key);
+                    if(File.Exists(path) || Get<TextBlock>("Source").Text!="Recorded VRAM")return 134;
+                }finally{
+                    obs.upscalerMode="quality";Overrides.Remove("fps_target");cacheOverride=originalCache;
+                    Directory.Delete(isolated,true);
+                }
                 foreach(string key in new[]{"anisotropic_filtering","full_reflections","shadow_smoothing"}){
                     Choose(key,key=="anisotropic_filtering"?"off":"on");
                     if(Get<TextBlock>("Source").Text!="Estimated VRAM")return 125;

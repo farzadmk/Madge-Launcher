@@ -1,6 +1,12 @@
-MADGE LAUNCHER 1.6.4   /   FPS targets and shader cache packing   /   Windows x64
+MADGE LAUNCHER 1.6.5   /   Windows x64
 
-Display → Next-launch FPS target is off by default. Choose 30, 40 or 60 real FPS and use DLSS, FSR or XeSS. Play for at least 24 seconds in the world. If the GPU stays overloaded, Madge selects a lower internal resolution on your next launch. Check the footer for the mode. Performance is the lowest automatic choice. The target is a goal and the frame cap takes priority. Switching the target off restores the saved mode. The fixed 4K test always disables tuning.
+The Graphics summary, VRAM estimate and matching session history use the upscaling mode selected for the next launch. A highlighted mode means your FPS target has changed it. Hover over it to see the saved mode.
+
+Select System to check installed graphics adapters before launching. The check tests Direct3D feature level 12.0, Shader Model 6.6, enhanced barriers, mesh shaders and ray tracing 1.1. It does not measure FPS. Missing mesh support can cause invisible objects even if the game starts.
+
+If an installed VISE runner no longer matches Madge after an update, Modded and Performance ask before replacing its executable. Madge keeps a backup beside the old runner. Clean mode and the fixed benchmark always use the built-in runtime.
+
+Display → Next-launch FPS target is off by default. Choose 30, 40 or 60 real FPS and use DLSS, FSR or XeSS. Play for about a minute in the world. Madge ignores the first 30 qualifying seconds and measures 24 consecutive seconds after that. Loading or pausing can extend this time. If the GPU stays overloaded, Madge selects a lower internal resolution on your next launch. Performance is the lowest automatic choice. The frame cap takes priority. Choose Measure again to retest the current settings in another area. Switching the target off restores the saved mode. The fixed 4K test always disables tuning.
 
 After playing once, open Launcher and choose Pack cache to group shaders and pipelines used on your last startup for a hard drive. Packing is optional and can use up to 1.25 GiB of extra disk space. Repack after changing drivers, builds or graphics profiles. The first run may compile new shaders. Removing the madge-startup.pack files with the game closed leaves the original cache intact.
 

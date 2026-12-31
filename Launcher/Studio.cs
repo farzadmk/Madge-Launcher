@@ -130,6 +130,33 @@ partial class Launcher {
         if(!Overrides.ContainsKey("fps_target")||Value("upscaler")=="off")return "";
         return ReadTuning(CacheFolder,TuningKey());
     }
+    string LaunchScale(string hint){
+        return hint==""||hint=="keep"?Value("upscaler_mode"):hint;
+    }
+    void Remeasure(string key){
+        if(child!=null || !Overrides.ContainsKey("fps_target") || TuningKey()!=key)return;
+        string file=Path.Combine(CacheFolder,"madge-gpu-"+key+".hint");
+        if(ReadTuning(CacheFolder,key)!="")File.Delete(file);
+        Studio();
+    }
+    void TuningRow(Panel body){
+        if(!Overrides.ContainsKey("fps_target"))return;
+        string hint=TunedMode(),key=TuningKey();
+        var row=new DockPanel{Margin=new Thickness(0,2,0,10)};
+        if(hint!=""){
+            var reset=Btn("Measure again",()=>Remeasure(key));
+            reset.ToolTip="Forget this profile’s FPS recommendation. The next launch starts with your saved resolution.";
+            reset.Background=Dark;reset.Height=32;reset.Width=130;
+            reset.Margin=new Thickness(10,0,0,0);
+            DockPanel.SetDock(reset,Dock.Right);row.Children.Add(reset);
+        }
+        string message=Value("upscaler")=="off"?"Enable upscaling in Graphics to use an FPS target.":
+            hint==""?"Play for about a minute. Madge waits for the scene to load, then measures 24 seconds of gameplay.":
+            hint=="keep"?"Next launch keeps your saved upscaling mode.":
+            "Next launch uses "+Format(hint)+". Your saved mode is "+Format(Value("upscaler_mode"))+".";
+        var note=Label(message,13,Dim);note.TextWrapping=TextWrapping.Wrap;
+        row.Children.Add(note);body.Children.Add(row);
+    }
     void ApplyTuning(ProcessStartInfo cmd){
         if(!Overrides.ContainsKey("fps_target")||Value("upscaler")=="off")return;
         var env=cmd.EnvironmentVariables;
@@ -183,7 +210,7 @@ partial class Launcher {
         if(key=="anisotropic_filtering")line.ToolTip="Sharpens roads and walls at shallow angles. Changing this can recompile some shaders.";
         if(key=="full_reflections")line.ToolTip="Forces full detail on ray-traced reflections. Turn off to use the console preset and reduce GPU work.";
         if(key=="frame_pacing")line.ToolTip="Evens out frames below the cap. This may add some input delay.";
-        if(key=="fps_target")line.ToolTip="Measure 24 seconds of gameplay. If the GPU stays overloaded, lower the internal resolution next launch. Stops at Performance. Turn off to restore your saved mode.";
+        if(key=="fps_target")line.ToolTip="Allow 30 seconds for the scene to settle, then measure 24 seconds. If GPU load stays high, lower the internal resolution on the next launch. Turn off to restore your saved mode.";
         line.Children.Add(Label((Overrides.ContainsKey(key)?"•  ":"")+spec[2],15,Overrides.ContainsKey(key)?Accent:White));
         if(key=="console"){
             var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,0,0)};
@@ -223,6 +250,7 @@ partial class Launcher {
             group.Children.Add(dots);line.Children.Add(bkg);
         }
         body.Children.Add(line);
+        if(key=="fps_target")TuningRow(body);
     }
     void Info(Panel body,string title,string text){
         var t=Label(title,17,White);t.Margin=new Thickness(0,8,0,4);body.Children.Add(t);
@@ -232,19 +260,23 @@ partial class Launcher {
         int chosen=Enumerable.Range(0,4).FirstOrDefault(n=>Preset(n).SequenceEqual(PresetKeys.Select(Value)));
         if(custom || !Preset(chosen).SequenceEqual(PresetKeys.Select(Value)))chosen=4;
         Cards(chosen);
-        MemoryView();
+        var hint=TunedMode();
+        string scale=LaunchScale(hint);
+        MemoryView(scale);
         Get<TextBlock>("SummaryTitle").Text=PresetNames[chosen];
         Get<TextBlock>("Subtitle").Text=new[]{"Prioritize frame rate.","Full textures, fewer crowds.","16× filtering, standard reflections.","16× filtering, full reflections.","Your mix of settings below."}[chosen];
         var summary=Get<StackPanel>("Summary");summary.Children.Clear();
         foreach(var key in PresetKeys.Skip(1).Take(5)){
             var line=new Grid{Height=25};line.Children.Add(Label(Options.First(s=>s[1]==key)[2],14,Dim));
-            var v=Label(Format(Value(key)),14,White);v.HorizontalAlignment=HorizontalAlignment.Right;line.Children.Add(v);summary.Children.Add(line);
+            bool tuned=key=="upscaler_mode" && scale!=Value(key);
+            var v=Label(Format(tuned?scale:Value(key)),14,tuned?Accent:White);
+            if(tuned)v.ToolTip="Next launch uses "+Format(scale)+" for your FPS target. Saved mode is "+Format(Value(key))+".";
+            v.HorizontalAlignment=HorizontalAlignment.Right;line.Children.Add(v);summary.Children.Add(line);
         }
         Get<Button>("Changes").Content=(changedOnly?"Show all":"Show changed")+"  ("+Overrides.Count+")";
         Get<Button>("Mode").Content=Modes[mode]+"   ⌄";
         Get<Button>("Profile").Content="Profile "+(profile+1)+"     ⌄";
-        var hint=TunedMode();
-        string desc=PresetNames[chosen]+", "+Format(Value("console"))+", "+Format(Value("upscaler"))+" "+Format(hint==""||hint=="keep"?Value("upscaler_mode"):hint)+", "+Format(Value("resolution"));
+        string desc=PresetNames[chosen]+", "+Format(Value("console"))+", "+Format(Value("upscaler"))+" "+Format(scale)+", "+Format(Value("resolution"));
         if(Overrides.ContainsKey("fps_target"))desc+=Value("upscaler")=="off"?", tuning unavailable":hint==""?", measuring on next play":", target "+Overrides["fps_target"]+" FPS";
         if(Validate(paths,mode!=2)==null)Get<TextBlock>("Details").Text=desc;
     }
@@ -299,11 +331,138 @@ partial class Launcher {
         Get<Button>("Reset").IsEnabled=section!=2 && section!=4 && !changedOnly && search=="";
         Summary();
     }
+    static string CheckGraphics(){
+        if(!File.Exists(BuiltIn) || Digest(BuiltIn)!=runtimeHash)
+            throw new IOException("Restart Madge to restore the built-in runtime.");
+        var start=new ProcessStartInfo(BuiltIn,"gpu-check"){
+            WorkingDirectory=RuntimeFolder,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8
+        };
+        using(var probe=Process.Start(start)){
+            var output=probe.StandardOutput.ReadToEndAsync();
+            if(!probe.WaitForExit(20000)){
+                if(!probe.HasExited)probe.Kill();
+                throw new TimeoutException("The graphics driver did not respond within 20 seconds.");
+            }
+            if(probe.ExitCode!=0 || !output.Wait(2000) || String.IsNullOrWhiteSpace(output.Result))
+                throw new IOException("The graphics check did not finish. Check the display driver.");
+            return output.Result.Trim();
+        }
+    }
+    int reportGeneration;
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GetPhysicallyInstalledSystemMemory(out ulong kib);
+    static string ComputerInfo(){
+        string cpu=null;
+        try{
+            cpu=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0","ProcessorNameString",null) as string;
+        }catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}catch(IOException){}
+        ulong kib;
+        string ram=GetPhysicallyInstalledSystemMemory(out kib)?(kib/1048576.0).ToString("0.#")+" GB RAM":"RAM unavailable";
+        return (String.IsNullOrWhiteSpace(cpu)?Environment.ProcessorCount+" logical processors":cpu.Trim())+"\n"+ram+"   •   Windows x64";
+    }
+    void DrawGpuCards(string text){
+        Get<TextBlock>("GpuReport").Text=text;
+        var cards=Get<StackPanel>("GpuCards");
+        cards.Children.Clear();
+        foreach(string block in text.Replace("\r","").Split(new[]{"\n\n"},StringSplitOptions.RemoveEmptyEntries)){
+            var lines=block.Split('\n');
+            bool passed=lines.Length>=2 && lines[1]=="Base graphics checks passed.";
+            bool failed=lines.Length>=2 && (lines[1].StartsWith("Startup requirements failed")||lines[1].StartsWith("Could not create"));
+            var content=new StackPanel();
+            var header=new DockPanel();
+            if(lines.Length>1){
+                var tag=Label(passed?"PASSED":failed?"UNSUPPORTED":"LIMITED",12,passed?Brushes.Aquamarine:failed?Brushes.LightSalmon:Brushes.Khaki);
+                tag.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(tag,Dock.Right);header.Children.Add(tag);
+            }
+            var name=Label(lines[0],16,White);name.FontWeight=FontWeights.Bold;
+            name.TextWrapping=TextWrapping.Wrap;header.Children.Add(name);content.Children.Add(header);
+            if(lines.Length>1 && !passed){
+                var note=Label(lines[1],13,Dim);note.TextWrapping=TextWrapping.Wrap;
+                note.Margin=new Thickness(0,4,0,0);content.Children.Add(note);
+            }
+            if(lines.Length>2){
+                var row=new UniformGrid{Columns=4,Margin=new Thickness(0,11,0,0)};
+                foreach(string field in String.Join("     ",lines.Skip(2)).Split(new[]{"     "},StringSplitOptions.RemoveEmptyEntries)){
+                    int split=field.LastIndexOf(": ",StringComparison.Ordinal);
+                    var item=new StackPanel();
+                    item.Children.Add(Label(split<0?field:field.Substring(0,split),12,Dim));
+                    if(split>=0){
+                        string value=field.Substring(split+2);
+                        item.Children.Add(Label(value,14,value=="Yes"?Brushes.Aquamarine:value=="No"?Brushes.LightSalmon:White));
+                    }
+                    row.Children.Add(item);
+                }
+                content.Children.Add(row);
+            }
+            cards.Children.Add(new Border{Child=content,Background=passed?Paint("162B34"):Paint("192637"),
+                BorderBrush=passed?Paint("315963"):Paint("304259"),BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(12),Margin=new Thickness(0,8,0,0),Padding=new Thickness(18,13,18,13)});
+        }
+    }
+    string ScriptsFolder {get{return Path.Combine(Root,"Modded","scripts");}}
+    void SystemPanel(bool open){
+        bool setup=Get<Grid>("Paths").Visibility==Visibility.Visible;
+        Get<Grid>("Paths").IsEnabled=Get<Border>("Footer").IsEnabled=!open;
+        Get<Grid>("Main").IsEnabled=Get<StackPanel>("Tools").IsEnabled=!open && !setup;
+        Get<Grid>("SystemPanel").Visibility=open?Visibility.Visible:Visibility.Collapsed;
+        if(open)Get<Button>("CloseSystem").Focus();
+        else Get<Button>(setup?"SetupSystem":"System").Focus();
+    }
+    void FillSystem(){
+        string folder=Path.Combine(Root,"Modded");
+        bool hasVise=File.Exists(Path.Combine(folder,"vise_core.dll")) && File.Exists(Path.Combine(folder,"xinput1_4.dll"));
+        string mods=outdatedRunner!=null?"Runner update needed":
+            modRunner==null?(hasVise?"VISE folder found, runner inactive":"Built-in runner"):
+            hasVise?"VISE installed":"Local runner";
+        if(File.Exists(Path.Combine(ScriptsFolder,"no_honor.luau")))mods+="\nNo Honor script installed";
+        if(!hasVise)mods+="\nVISE loader not detected";
+        Get<TextBlock>("ModReport").Text=mods;
+        Get<Button>("ShowScripts").Visibility=Directory.Exists(ScriptsFolder)?Visibility.Visible:Visibility.Collapsed;
+        Get<TextBlock>("ComputerReport").Text=ComputerInfo();
+        Get<Button>("CopySystem").Content="Copy report";
+    }
+    string SystemReport(){
+        return "Madge "+Installed+"\n"+Get<TextBlock>("GpuReport").Text+"\n"+
+            Get<TextBlock>("ComputerReport").Text+"\nModded mode\n"+Get<TextBlock>("ModReport").Text;
+    }
+    async void ShowSystem(){
+        if(Get<Grid>("SystemPanel").IsVisible)return;
+        try{RefreshModPath();}catch(Exception ex){Error(ex.Message);return;}
+        RefreshGpu();
+        FillSystem();
+        var copy=Get<Button>("CopySystem");
+        DrawGpuCards("Checking Direct3D features…");
+        copy.IsEnabled=false;
+        SystemPanel(true);
+        int id=++reportGeneration;
+        try{
+            string result=await System.Threading.Tasks.Task.Run((Func<string>)CheckGraphics);
+            if(id==reportGeneration){DrawGpuCards(result);FillSystem();}
+        }catch(Exception){
+            if(id==reportGeneration)DrawGpuCards("GPU check unavailable. Restart Madge and check the display driver.");
+        }finally{
+            if(id==reportGeneration)copy.IsEnabled=true;
+        }
+    }
     void InitStudio(){
         Gpu();
         Click("Settings",()=>SelectTab(0));
         Click("Max",delegate{w.WindowState=w.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;});
-        Click("System",delegate{RefreshGpu();Studio();MessageBox.Show(w,gpu+"\nVRAM    "+Get<TextBlock>("Memory").Text+"\n"+Environment.ProcessorCount+" logical processors\n"+Environment.OSVersion.VersionString+"\n\nMadge Launcher   •   Windows x64\nBased on VODKA Continued by ClemEsBot1 and VODKA by skuza and contributors.",Title);});
+        Get<Button>("System").ToolTip="Check Direct3D features and mod setup without loading the game.";
+        Click("System",ShowSystem);
+        Click("SetupSystem",ShowSystem);
+        Click("CloseSystem",()=>SystemPanel(false));
+        Click("ShowScripts",()=>Open(ScriptsFolder,false));
+        Click("CopySystem",delegate{
+            Clipboard.SetText(SystemReport());
+            Get<Button>("CopySystem").Content="Copied";
+        });
+        w.PreviewKeyDown+=delegate(object sender,System.Windows.Input.KeyEventArgs e){
+            if(e.Key==System.Windows.Input.Key.Escape && Get<Grid>("SystemPanel").IsVisible){
+                e.Handled=true;SystemPanel(false);
+            }
+        };
         Click("Profile",()=>Menu(Get<Button>("Profile"),new[]{"Profile 1","Profile 2","Profile 3"},i=>{profile=i;custom=false;Persist();Studio();},profile));
         Click("Mode",()=>Menu(Get<Button>("Mode"),Modes,SetMode,mode));
         Click("Arrow",()=>Menu(Get<Button>("Arrow"),Modes,SetMode,mode));

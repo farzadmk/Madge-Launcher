@@ -157,6 +157,9 @@ partial class Launcher {
             if(tuned["LARP_UPSCALER_SCALE"]!="performance" || tuned["MADGE_FPS_TARGET"]!=null ||
                Command(false,"fsr").EnvironmentVariables["LARP_UPSCALER_SCALE"]!="quality" ||
                Overrides["upscaler_mode"]!="quality")return false;
+            Remeasure(used["MADGE_TUNE_KEY"]);
+            if(File.Exists(hint) || Command(false).EnvironmentVariables["MADGE_FPS_TARGET"]!="40" ||
+               Overrides["upscaler_mode"]!="quality")return false;
             File.WriteAllText(hint,"unknown");
             if(Command(false).EnvironmentVariables["MADGE_FPS_TARGET"]!="40")return false;
             Overrides["fps_target"]="30";

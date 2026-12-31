@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -168,6 +169,16 @@ partial class Launcher {
             click(Get<Button>("DefaultCache"));click(save);Load();
             if(CacheFolder!=DefaultCache || File.ReadAllText(Config).Contains("ShaderCache="))
                 throw new InvalidDataException("Cache default did not reset.");
+            string original=paths[1];
+            try{
+                string incoming=original==""?paths[0]:"";
+                File.WriteAllLines(Config,File.ReadAllLines(Config).Select(line=>line.StartsWith("ModGame=")?"ModGame="+incoming:line));
+                Write(paths);
+                if(paths[1]!=incoming || Full(Setting(File.ReadAllLines(Config),"ModGame"))!=incoming)
+                    throw new InvalidDataException("External mod selection was lost.");
+            }finally{
+                paths[1]=original;savedModPath=Portable(original);LocateLocalFiles();
+            }
             EditCache(true);Preview("cache-picker.png");EditCache(false);
         }finally{
             string fixture=Config;Config=config;cacheOverride=prior;

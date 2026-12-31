@@ -93,6 +93,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check the available graphics adapters without starting a game.
+    GpuCheck,
     /// Gather validated cache files for sequential startup reads on hard drives.
     PackCache { root: PathBuf },
     /// Replay a private descriptor table trace on the CPU with the title closed.
@@ -359,6 +361,10 @@ fn main() -> Result<()> {
         error.exit()
     });
     match cli.command {
+        Command::GpuCheck => {
+            println!("{}", larp_gpu::graphics_report());
+            Ok(())
+        }
         Command::PackCache { root } => {
             let count = larp_gpu::startup_pack::build(&root)?;
             anyhow::ensure!(count > 0, "No shader cache entries found");

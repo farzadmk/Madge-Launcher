@@ -4,27 +4,29 @@ A Windows x64 launcher based on VODKA Continued. The ZIP includes the runtime. Y
 
 [Download the Windows ZIP](https://github.com/farzadmk/Madge-Launcher/releases/latest/download/Madge-Launcher-Windows-x64.zip) · [Release history](https://github.com/farzadmk/Madge-Launcher/releases) · [Launcher preview](docs/customize.png)
 
-## What's new in 1.6.4
+## What's new in 1.6.5
 
-- **Display → Next-launch FPS target** lets you choose 30, 40 or 60 rendered FPS with DLSS, FSR or XeSS. Madge measures 24 consecutive seconds of gameplay. If the GPU stays overloaded, Madge lowers the internal resolution the next time you play. The footer shows the selected mode. Performance is the lowest automatic setting. The feature starts off, and switching it off restores your saved mode.
-- **Launcher → Pack cache** groups the shaders and pipelines used at startup into larger files for hard drives. Run it after playing once. On our test drive, packing only the startup set reduced the extra files from 1,065 MB to 671 MB (37%). Repacking took 94 seconds. The original cache stays in place.
-- **Shader preparation** now recognizes more previously drawn pipelines during startup. The progress window shows how many are ready. New areas can still pause while the driver builds missing pipelines.
-- **VRAM history** now accounts for anisotropic filtering, reflection detail and shadow smoothing. Live usage includes other apps on the same GPU. The estimate uses your settings until Madge records a matching session.
+- **Graphics** shows the upscaling mode Madge will use next. Hover over a highlighted mode to see your saved choice. The VRAM estimate and session history follow the next launch mode, even with an FPS target enabled.
+- **Display → Next-launch FPS target** waits for 30 seconds of gameplay before measuring 24 consecutive seconds. Select **Measure again** to retest in a different area. If the GPU stays overloaded, the next launch can reduce internal resolution as far as Performance. Turn the target off to restore your saved mode.
+- **Shader preparation** prioritizes 13 additional pipelines that caused long waits in our captures. Replaying the same cache selected 14 of 16 previously slow pipelines, up from one. Two were missing from that cache. The prediction cap and memory limits are unchanged.
+- **System** checks each adapter for Direct3D 12, Shader Model 6.6, enhanced barriers, mesh shaders and ray tracing 1.1. Missing mesh shaders can leave parts of the world invisible.
+- **Modded and Performance modes** ask before replacing an outdated VISE runner and keep a backup. Clean mode and the fixed benchmark use the built-in runtime.
 
-## 4K gameplay with ray tracing
+## Gameplay tests
 
 **GeForce RTX 4060 8 GB · Core i7-13700 · 32 GB RAM · Windows 11 Pro**
 
-| DLSS mode | Internal resolution | Average FPS | Mean frame | Longest frame | Frames ≥100 ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Quality | 2560 × 1440 | 16.24 | 61.57 ms | 965.4 ms | 7 |
-| Balanced | 2224 × 1248 | 17.76 | 56.31 ms | 61.9 ms | 0 |
+| Output | DLSS | Internal resolution | Average FPS | Mean frame | Longest frame | Frames ≥100 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4K | Quality | 2560 × 1440 | 16.36 | 61.14 ms | 72.1 ms | 0 |
+| 4K | Performance | 1920 × 1088 | 18.23 | 54.84 ms | 87.3 ms | 0 |
+| 1080p | Quality | 1280 × 720 | 34.68 | 28.83 ms | 409.2 ms | 2 |
 
-The 30 FPS target suggested Balanced after sampling the Quality run. **Neither run reached 30 FPS.** Balanced rendered fewer pixels and averaged 9.4% more FPS in this comparison. It ran second with a shared cache and fewer draw calls per frame. The difference could change on another route or a cold cache.
+**4K** used Series X, 100% draw distance, pedestrians and traffic in a 3840 × 2160 window on a 1080p desktop. The 30 FPS target recommended Performance after the Quality run. Performance averaged 11.4% more FPS with fewer input pixels. Neither reached 30 FPS. Quality logged two failed asset reads and Performance logged none. Both captures used the 1.6.5 candidate runtime before its final version stamp.
 
-Six of the seven long frames in Quality included a pipeline wait. The Quality run also logged five failed asset reads, which may affect detail and timing. Both runs reused the startup shader cache without translation misses.
+**1080p** used the packaged 1.6.5 runtime with Series S, 80% draw distance and 75% pedestrian and traffic density. One asset read failed. Both frames over 100 ms included pipeline waits. The quality settings also changed, so resolution alone cannot explain the difference.
 
-We tested the release candidate once per mode using the same save and Series X settings. Output was a 3840 × 2160 window on a 1080p desktop, with hardware ray tracing, full textures, 100% draw distance, pedestrians and traffic. Frame generation, ray reconstruction and runtime mods were off. We divided total frames by elapsed time across [12 gameplay intervals per mode](docs/benchmarks/4060-4k-1.6.4.csv) after warm-up. These are local measurements. Only the Quality run uses the community test resolution. We have no official score or visual fidelity rating.
+All runs used the same starting save, hardware ray tracing and full textures. Frame generation, ray reconstruction and mods were off. We discarded six warm-up intervals and divided total frames by elapsed time over [12 consecutive intervals per run](docs/benchmarks/4060-1.6.5.csv). Each capture lasted about a minute. Traffic, driver cache warmth and scene complexity varied. These local runs do not establish a stutter-free experience or a visual fidelity score. Only 4K Quality uses the community test resolution.
 
 ### How the community test works
 

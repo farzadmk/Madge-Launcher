@@ -91,8 +91,7 @@ partial class Launcher {
         return version==adapterDriver || version.StartsWith(adapterDriver+" (",StringComparison.Ordinal)
             || (nvidia && version.EndsWith("(NVIDIA "+adapterDriver+")",StringComparison.Ordinal));
     }
-    bool SameGraphics(Observation o){
-        if(Overrides.ContainsKey("fps_target"))return false;
+    bool SameGraphics(Observation o,string scale){
         if(!SameCard(o) || o.console!=Value("console") || o.resolution!=OutputResolution() ||
             o.cardBudget!=0 || o.streamBudget!=0 || o.keptMipsMb!=0)return false;
         if(o.modsEnabled.HasValue && o.modsEnabled.Value!=(mode!=2))return false;
@@ -102,7 +101,7 @@ partial class Launcher {
         string passes=Value("neural_rendering_passes");
         if((o.neuralRenderingPasses??"1x")!=(passes=="2x"||passes=="3x"?passes:"1x"))return false;
         return Normal(o.upscaler)==Normal(Value("upscaler")) &&
-            Normal(o.upscalerMode)==Normal(Value("upscaler_mode")) &&
+            Normal(o.upscalerMode)==Normal(scale) &&
             Normal(o.textureDetail)==Normal(Value("texture_detail")) &&
             Normal(o.anisotropicFiltering)==Normal(Value("anisotropic_filtering")) &&
             Normal(o.fullReflections)==Normal(Value("full_reflections")) &&
@@ -117,10 +116,10 @@ partial class Launcher {
             Normal(o.bvhQuality)==Normal(Value("bvh_quality")) &&
             Normal(o.vehicleMaxTextureQuality)==Normal(Value("vehicle_max_texture_quality"));
     }
-    Observation FindRun(out bool legacy){
+    Observation FindRun(string scale,out bool legacy){
         Observation partial=null;
         foreach(var obs in observations){
-            if(!SameGraphics(obs))continue;
+            if(!SameGraphics(obs,scale))continue;
             if(String.IsNullOrEmpty(obs.drawScale) && String.IsNullOrEmpty(obs.crowdDensity) &&
                 String.IsNullOrEmpty(obs.trafficDensity) && !obs.modsEnabled.HasValue){
                 if(partial==null)partial=obs;
